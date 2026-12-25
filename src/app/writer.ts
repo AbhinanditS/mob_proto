@@ -10,23 +10,25 @@ import { isVersion, type Version, type Words } from "./types";
 export interface Abilities {
   write: boolean;
   picture: boolean;
+  known: boolean; // the server has answered
 }
 
 let abilities: Promise<Abilities> | null = null;
 export function writerAbilities(): Promise<Abilities> {
   abilities ??= fetch("/api/llm")
     .then((r) => (r.ok ? r.json() : { write: false, picture: false }))
-    .catch(() => ({ write: false, picture: false }));
+    .catch(() => ({ write: false, picture: false }))
+    .then((a) => ({ ...a, known: true }));
   return abilities;
 }
 
-async function post<T>(body: unknown, signal?: AbortSignal): Promise<T> {
+export async function post<T>(body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch("/api/llm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Error ${res.status}`);
   return res.json();
 }
 
-async function small(url: string, size = 384): Promise<string> {
+export async function small(url: string, size = 384): Promise<string> {
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const s = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
   const c = document.createElement("canvas");

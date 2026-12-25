@@ -2,8 +2,8 @@
 
 // The dock: one surface at the thumb that becomes whatever the moment needs.
 // Nothing selected: start points. One image: what can be done with it. Several:
-// how they relate, and Combine. A direction: its sliders and versions. Holding
-// something: a bin.
+// how they relate, and Options. Options on show: the next direction. A
+// direction: its sliders and versions. Holding something: a bin.
 
 import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -22,6 +22,7 @@ import { BlendDial, DialGlyph, MixDial, ParamDial, RoleDial } from "./Dial";
 import { useAbilities, useDrag, useSession, useSnap, useStore } from "./hooks";
 import { Icon, Mark } from "./icons";
 import { MorphCard, SPRING } from "./Morph";
+import { openStudy, StudyDock, useStudies } from "./Study";
 
 const DIALS: DialKey[] = ["mix", "roles", "blend", "cohesion", "contrast", "expression", "interpretation", "depth", "scale", "light"];
 
@@ -42,6 +43,7 @@ function moveToNewTable(ids: string[]) {
 export function Dock({ stage, onAdd }: { stage: Stage | null; onAdd: () => void }) {
   const s = useSession();
   const st = useStore();
+  const list = useStudies();
   const wrap = useRef<HTMLDivElement>(null);
   const objects = s.selection.map((id) => st.object(id)).filter((o) => !!o);
   const one = objects.length === 1 ? objects[0] : undefined;
@@ -67,6 +69,8 @@ export function Dock({ stage, onAdd }: { stage: Stage | null; onAdd: () => void 
 
   const panel = (): { id: string; radius: number; body: React.ReactNode } => {
     if (s.dragging) return { id: "bin", radius: 34, body: <Bin stage={stage} /> };
+    const study = list.get(s.study);
+    if (study) return { id: "study", radius: 32, body: <StudyDock stage={stage} study={study} /> };
     const open = s.sheet !== "closed" ? s.kind : null;
     if (open === "tray") return { id: "search", radius: 34, body: <Search onAdd={onAdd} /> };
     if (open === "tables") return { id: "tables", radius: 34, body: <NewTable /> };
@@ -195,6 +199,7 @@ function Single({ stage, id, refId }: { stage: Stage | null; id: string; refId: 
   const { focus } = useSession();
   return (
     <div className="tools">
+      <Tool icon={<Icon.options />} label="Options" onClick={() => openStudy([refId])} />
       <Tool icon={<Icon.similar />} label="Similar" onClick={() => openTray({ near: refId, query: null, pattern: "spiral", selection: [] })} />
       {!focus && <Tool icon={<Icon.expand />} label="Open" onClick={() => stage?.focus(id)} />}
       <Tool icon={<Icon.heart on={st.isSaved(refId)} />} label="Save" active={st.isSaved(refId)} onClick={() => store.toggleSaved(refId)} />
@@ -246,7 +251,7 @@ function Many({ stage, ids }: { stage: Stage | null; ids: string[] }) {
         <button className="round" onClick={() => session.select(store.duplicate(ids))} aria-label="Copy"><Icon.copy /></button>
         <button className="round" onClick={() => moveToNewTable(ids)} aria-label="New table with these"><Icon.table /></button>
         <button className="round" onClick={() => discard(ids)} aria-label="Remove"><Icon.bin /></button>
-        <button className="go" disabled={new Set(refs).size < 2} onClick={() => stage?.combine(ids)}>Combine</button>
+        <button className="go" disabled={new Set(refs).size < 2} onClick={() => openStudy(refs)}>Options</button>
       </div>
     </div>
   );

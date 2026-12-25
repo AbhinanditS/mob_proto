@@ -1,13 +1,13 @@
 # River
 
-River is a table for images on your phone. You put images together, change how they mix, and find out what you like by doing it.
+River is a table for images on your phone. You put images together, see many options for what they could become, pick, and say where to go next.
 
 ## What you can do
 
 | Gesture | Result |
 | --- | --- |
-| Tap an image in the tray | It goes to the table. A second tap takes it off. |
-| Hold an image in the tray, then drag | It lifts out and the tray closes under your finger. |
+| Tap or click an image in the tray | It goes to the table. A second tap takes it off. The tray stays open. |
+| Hold an image in the tray, then drag | It lifts out, and the tray closes when you cross its edge. With a mouse, pull the image over the edge. |
 | Drag | Move. Hold near the edge to move the table. |
 | Tap one or more images | Select. The dock changes to fit the selection. |
 | Hold on empty space, then draw | Select with a lasso. |
@@ -15,7 +15,8 @@ River is a table for images on your phone. You put images together, change how t
 | Two fingers on the table | Zoom. |
 | Double tap | Open large. A video plays. |
 | Put two images side by side | A liquid link forms. Pull them apart to break it. Drag or tap the link to use the group. |
-| Press one image onto another and hold | They combine into a direction. |
+| Select images, then **Options** | A page of options made from those images. |
+| Press one image onto another and hold | Options for the two. Without a Grok key: the blend on the device. |
 | Press an image onto a direction and hold | It becomes one more source (up to five). |
 | Drag a source nearer to its direction | It gets more influence. Drag it far away to take it out. |
 | Slide along the filmstrip | The tile morphs through every version. Let go to stay. |
@@ -27,7 +28,7 @@ River is a table for images on your phone. You put images together, change how t
 
 The tray has six arrangements: a spiral you can pull along, a wall, a 3D cloud with cluster names, a colour map, your taste, and saved things. Search works with words. You can add your own images and videos.
 
-On a computer, use the wheel to move, Ctrl and wheel to zoom, Enter to combine, Delete to remove, and Ctrl or Cmd Z to undo.
+On a computer, use the wheel to move, Ctrl and wheel to zoom, Enter for options, Delete to remove, and Ctrl or Cmd Z to undo.
 
 ## Three kinds of relationship
 
@@ -39,7 +40,24 @@ River keeps these apart, and draws them differently:
 
 A large distance is information, not a reason to refuse. Any images can be combined.
 
-## How images are combined
+## Options
+
+This is the main path: see many options, pick, say what should change, and go again.
+
+1. Select one to five images and open Options. Under each image you can say what to take from it: layout, subject, colour, material, type or mood. Nothing chosen means everything.
+2. Choose what to make, write a direction, or leave both open. "Show 8" starts a round.
+3. Tap the options you like. The next round starts from them and from your words. The row above the text has suggestions for this set of images.
+4. Close the page. The options you picked come to the table as images, and you can use them like any other image. Their Options button leads back to the page.
+
+Each round has two steps (`src/app/study.ts`, `src/app/api/llm/route.ts`). A writing model looks at the images and proposes eight ideas. An image model then draws each idea with the same images as references. The first step matters most. In tests, a general request ("the shape of 1, the material of 2") gave a copy of one image on top of the other. One specific idea ("the bracelet stands on the hills like a monument") gave a real combination.
+
+The model also gets the earlier rounds: your words, what you picked and what you passed over. An image from which you take only colour or mood is described in words and not sent to the image model, because the picture would bring its subject along.
+
+Options need a Grok key (see below). Without one, the page still collects the direction, and "Prompt" copies it for another image tool.
+
+## The blend on the device
+
+Without a key, or from a direction you made earlier, River joins images with a shader.
 
 Each image gives something: its form, its material, its colour or its light. River decides who gives what from what it measures, and the roles can be changed with a tap.
 
@@ -86,7 +104,9 @@ Set `LLM_API_KEY` on the server to turn this on. Without it, River works fully a
 | `LLM_MODEL` | `grok-4.7` |
 | `LLM_IMAGE_MODEL` | `grok-imagine-image-2.0`, or `off` |
 
-With a key, Grok writes the name and text of a direction, adds one line to the taste view, and a Picture button makes an image from the prompt. The source images are sent to xAI at 384 px, including images you added. If a request fails, the text from the device stays.
+With a key, Grok makes the options, writes the name and text of a direction, adds one line to the taste view, and a Picture button makes an image from the prompt. The images you select are sent to xAI (768 px for options, 384 px for the rest), including images you added. If a request fails, the text from the device stays and an option can be tried again.
+
+A round of eight options is one text request and eight image requests. In December 2026 xAI lists $0.04 for each image with `grok-imagine-image-2.0` and $0.02 with `grok-imagine-image`. Reference images can cost extra.
 
 The key stays on the server and the route accepts only requests from the app itself. It has no login and no rate limit, so anyone who can open your deployment can use it. Set a spending limit on the key.
 

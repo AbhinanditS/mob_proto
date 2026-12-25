@@ -12,11 +12,13 @@ export const SOFT = { type: "spring", stiffness: 260, damping: 30 } as const;
 // a second change during the first one simply redirects it.
 export function MorphCard({ id, radius, className, children }: { id: string; radius: number; className?: string; children: React.ReactNode }) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
-  const inner = useRef<HTMLDivElement>(null);
+  // By name: a panel that returns while it is still leaving keeps its element,
+  // so one shared ref would point at the panel that is about to go.
+  const panels = useRef(new Map<string, HTMLDivElement>());
   useLayoutEffect(() => {
-    const el = inner.current;
+    const el = panels.current.get(id);
     if (!el) return;
-    const read = () => setSize((s) => (s && s.w === el.offsetWidth && s.h === el.offsetHeight ? s : { w: el.offsetWidth, h: el.offsetHeight }));
+    const read = () => el.offsetWidth > 0 && setSize((s) => (s && s.w === el.offsetWidth && s.h === el.offsetHeight ? s : { w: el.offsetWidth, h: el.offsetHeight }));
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
@@ -27,7 +29,7 @@ export function MorphCard({ id, radius, className, children }: { id: string; rad
       <AnimatePresence initial={false}>
         <motion.div
           key={id}
-          ref={inner}
+          ref={(el) => void (el ? panels.current.set(id, el) : panels.current.delete(id))}
           className="card-inner"
           initial={{ opacity: 0, scale: 0.94, filter: "blur(8px)" }}
           animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}

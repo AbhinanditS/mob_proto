@@ -29,6 +29,9 @@ const MAX_ZOOM = 3.2;
 const TAP_SLOP = 7;
 const DOUBLE_TAP = 300;
 const LONG_PRESS = 260;
+// A click in the tray picks an image, however slow the click is. Only a finger
+// that rests this long lifts the image out, because a finger also scrolls.
+const LIFT = 440;
 // Versions around their direction, as shares of the tile's width.
 const BUD = { tile: 0.6, size: 0.52, ring: 0.7 };
 const STILL: Feel = { stiffness: 900, damping: 1 };
@@ -108,6 +111,9 @@ export class Stage {
   safeTop = 0;
   safeBottom = 0;
   onCombine: ((objectId: string) => void) | null = null;
+  // Objects pressed together. True when something else takes over from the
+  // blend on the device.
+  onFuse: ((objectIds: string[]) => boolean) | null = null;
 
   private gl: GL;
   private tex: Textures;
@@ -846,6 +852,15 @@ export class Stage {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
+  private mouse = false; // the press is from a mouse
+  private lifted = -1; // the tray image that this press lifted out
+
+  // What a click would do here.
+  private point(x: number, y: number) {
+    const at = y > this.sheetTop ? session.state.kind === "tray" && this.trayHit(x, y) >= 0 : !!this.hit(x, y);
+    this.canvas.style.cursor = at ? "pointer" : "";
+  }
+
   private down = (e: PointerEvent) => {
     const { x, y } = this.local(e);
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -855,6 +870,8 @@ export class Stage {
     if (this.fingers.size === 2) return this.startPinch();
     if (this.fingers.size > 2) return;
     this.pressAt = { x, y, t: e.timeStamp };
+    this.mouse = e.pointerType === "mouse";
+    this.lifted = -1;
     this.speed = { x: 0, y: 0, px: x, py: y };
     this.coasting = false;
 
@@ -922,6 +939,7 @@ export class Stage {
     if (!f) {
       if (e.pointerType === "mouse") {
         this.hover = y > this.sheetTop + HEADER && session.state.kind === "tray" ? { x, y } : null;
+        this.point(x, y);
         this.wake();
       }
       return;
@@ -936,6 +954,7 @@ export class Stage {
     const dx = x - this.pressAt.x;
     const dy = y - this.pressAt.y;
     const far = Math.hypot(dx, dy) > TAP_SLOP;
+    if (far && this.mouse) this.canvas.style.cursor = "grabbing"; // only once it is a drag
 
     if (p.kind === "pinch") return this.pinch(p);
     if (p.kind === "nodes") {
@@ -960,7 +979,8 @@ export class Stage {
       if (p.moved) this.pan(x - this.speed.px, y - this.speed.py);
       return;
     }
-    // Tray.
+    // Tray. A mouse has a wheel to scroll with, so it can pull an image out.
+    if (this.mouse && p.index >= 0 && y < this.sheetTop - 6) return this.liftFromTray(p.index, x, y);
     if (p.axis === "none" && far) {
       const down = dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.2;
       const flat = session.state.pattern === "wall" || session.state.pattern === "saved";
@@ -1072,11 +1092,22 @@ export class Stage {
     buzz(8);
   }
 
+  // The tray stays open until the image is carried over its edge.
+  private liftFromTray(index: number, x: number, y: number) {
+    const n = this.pool.get(this.things[index])!;
+    const from = this.mouse ? { x, y } : n.now;
+    const at = this.toTable(from.x, from.y);
+    this.lifted = index;
+    this.trayA.v = this.trayB.v = 0;
+    this.carry(n.thing, at.x, at.y, n.now.w / this.cam.z);
+  }
+
   private up = (e: PointerEvent) => {
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
     this.fingers.delete(e.pointerId);
     const p = this.press;
+    if (this.mouse) this.point(f.x, f.y);
     if (!p) return;
     this.wake();
     if (p.kind === "pinch") return this.endPinch(p);
@@ -1097,10 +1128,15 @@ export class Stage {
       else if (quick) session.select(p.ids);
       return;
     }
+    if (p.moved && this.lifted >= 0 && Math.hypot(f.x - this.pressAt.x, f.y - this.pressAt.y) < TAP_SLOP * 2) {
+      // Lifted but not carried anywhere: a slow tap.
+      this.endDrag(false);
+      return this.toggleFromTray(this.lifted);
+    }
     if (p.moved) return this.endDrag(true);
     const n = this.nodes.get(p.lead);
     if (n) n.lift.to = 0;
-    if (n && quick) this.tapNode(n, e.timeStamp);
+    if (n && (quick || this.mouse)) this.tapNode(n, e.timeStamp);
   };
 
   private cancel = (e: PointerEvent) => {
@@ -1139,7 +1175,7 @@ export class Stage {
     if (rested) this.trayA.v = this.trayB.v = this.speed.y = 0; // held still, so nothing is thrown
     if (p.axis === "sheet") return this.sheetRelease(-this.speed.y);
     if (p.axis === "none") {
-      if (quick && p.index >= 0) this.toggleFromTray(p.index);
+      if ((quick || this.mouse) && p.index >= 0) this.toggleFromTray(p.index);
       return;
     }
     const lim = this.pattern!.limits(this.view());
@@ -1289,6 +1325,7 @@ export class Stage {
       this.origins.set(lead.thing, { x: lead.x.x, y: lead.y.x, w: lead.w.x, vx: lead.x.v * 0.5, vy: lead.y.v * 0.5, rot: lead.rot.x });
       if (this.dropInTray(lead)) return;
       const id = store.place(lead.thing, lead.x.x, lead.y.x);
+      if (session.state.sheet !== "closed") session.set({ sheet: "closed" }); // dropped just over the edge
       const linked = (links ?? []).map(([a, b]) => [a === "carry" ? id : a, b === "carry" ? id : b] as [string, string]);
       if (linked.length !== store.table.links.length) store.settle(new Map([[id, {}]]), linked);
       return;
@@ -1456,12 +1493,8 @@ export class Stage {
       p.lasso = [this.toTable(f.x, f.y)];
       buzz(8);
     }
-    if (p.kind === "tray" && p.axis === "none" && p.index >= 0 && age > LONG_PRESS - 60) {
-      // Lift out of the tray.
-      const n = this.pool.get(this.things[p.index])!;
-      const at = this.toTable(n.now.x, n.now.y);
-      this.carry(n.thing, at.x, at.y, n.now.w / this.cam.z);
-      if (session.state.pattern !== "taste") session.set({ sheet: "closed" });
+    if (p.kind === "tray" && p.axis === "none" && p.index >= 0 && !this.mouse && age > LIFT) {
+      this.liftFromTray(p.index, f.x, f.y);
       return true;
     }
     if (p.kind === "goo" && p.moved) {
@@ -1589,7 +1622,25 @@ export class Stage {
       requestAnimationFrame(() => this.reveal([dir.id]));
       buzz(18);
       this.onCombine?.(dir.id);
-    } else this.combine([...own, target]);
+    } else if (this.onFuse?.([...own, target])) this.beside(own, target);
+    else this.combine([...own, target]);
+  }
+
+  // Lay what was held next to the object it was pressed onto.
+  private beside(own: string[], target: string) {
+    const t = this.nodes.get(target);
+    if (!t) return;
+    const moved = new Map<string, Partial<Placed>>();
+    let x = t.x.x + t.w.x / 2;
+    for (const k of own) {
+      const n = this.nodes.get(k);
+      if (!n) continue;
+      moved.set(k, { x: x + 12 + n.w.to / 2, y: t.y.x });
+      x += 12 + n.w.to;
+    }
+    store.settle(moved, null);
+    session.select([target, ...own]);
+    buzz(18);
   }
 
   // A held object at the edge of the screen moves the table.

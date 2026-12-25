@@ -470,8 +470,12 @@ class Store {
     const ref = this.refOf(o);
     if (v.sources.some((s) => s.ref === ref) || v.sources.length >= MAX_SOURCES) return;
     const share = 1 / (v.sources.length + 1);
+    // The new image gets something to give: colour or light, from a source that
+    // gives more than one thing.
+    const roles = this.lib.roles(this.doc, v);
+    const spare = (["colour", "light"] as Role[]).find((r) => Object.values(roles).filter((q) => q === roles[r]).length > 1) ?? "colour";
     const next: Version = {
-      ...v, id: uid("v"), parents: [v.id], by: "blend", t: Date.now(), words: undefined, render: undefined,
+      ...v, roles: { ...roles, [spare]: ref }, id: uid("v"), parents: [v.id], by: "blend", t: Date.now(), words: undefined, render: undefined,
       sources: [...v.sources.map((s) => ({ ...s, weight: s.weight * (1 - share) })), { ref, weight: share }],
     };
     this.signal("combine", next.sources.map((s) => s.ref));
