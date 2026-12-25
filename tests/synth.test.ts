@@ -92,7 +92,7 @@ describe("sliders", () => {
 
 describe("directions", () => {
   const version = (over: Partial<Version> = {}): Version => ({
-    id: "v-1", parents: [], sources: [{ ref: leather.ref, weight: 0.5 }, { ref: glass.ref, weight: 0.5 }], params: NEUTRAL, treat: {}, seed: 1, edits: {}, by: "combine", t: 0, ...over,
+    id: "v-1", parents: [], sources: [{ ref: leather.ref, weight: 0.5 }, { ref: glass.ref, weight: 0.5 }], params: NEUTRAL, treat: {}, mix: { press: 1 }, roles: {}, seed: 1, edits: {}, by: "combine", t: 0, ...over,
   });
   const read = (treat = {}) => synthesize([leather, glass], [1, 1], NEUTRAL, treat, null);
 

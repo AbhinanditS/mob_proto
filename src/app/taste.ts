@@ -5,7 +5,7 @@
 
 import { dot } from "@/lib/vectors";
 import { AXES, TERMS } from "./lexicon";
-import { NEUTRAL, type ParamKey, type Params } from "./types";
+import { NEUTRAL, type MixKey, type ParamKey, type Params } from "./types";
 
 export type SignalKind =
   | "pull" // brought onto a table
@@ -28,6 +28,7 @@ export interface Signal {
   k: SignalKind;
   ids: string[]; // image ids; for a direction, the images behind it
   params?: Params; // for refine and save
+  mix?: MixKey; // the way of mixing that was kept or saved
   word?: string; // for nearer and further on a word
 }
 
@@ -58,6 +59,7 @@ export interface Taste {
   pairs: { a: string; b: string; n: number }[]; // images combined more than once
   proposal: [string, string] | null; // two liked things that never met
   defaults: Params; // where new directions start
+  mixes: Partial<Record<MixKey, number>>; // ways to mix, by how often they are kept
   evidence: number; // images with a clear signal
 }
 
@@ -74,9 +76,8 @@ export function readTaste(log: Signal[], images: TasteImage[], now = Date.now())
   const weights = new Map<string, number>();
   const wordPush = new Map<string, number>();
   const pairCount = new Map<string, number>();
-  const sliders: Record<ParamKey, { s: number; w: number }> = {
-    cohesion: { s: 0, w: 0 }, contrast: { s: 0, w: 0 }, expression: { s: 0, w: 0 }, interpretation: { s: 0, w: 0 },
-  };
+  const sliders = Object.fromEntries(Object.keys(NEUTRAL).map((k) => [k, { s: 0, w: 0 }])) as Record<ParamKey, { s: number; w: number }>;
+  const mixes: Partial<Record<MixKey, number>> = {};
   for (const e of log) {
     const age = 0.5 ** (Math.max(0, now - e.t) / HALF_LIFE);
     const s = STRENGTH[e.k] * age;
@@ -95,9 +96,10 @@ export function readTaste(log: Signal[], images: TasteImage[], now = Date.now())
         }
       }
     }
+    if (e.mix && s !== 0) mixes[e.mix] = (mixes[e.mix] ?? 0) + s;
     if (e.params && (e.k === "refine" || e.k === "save" || e.k === "keep")) {
       for (const k of Object.keys(sliders) as ParamKey[]) {
-        sliders[k].s += e.params[k] * age;
+        sliders[k].s += (e.params[k] ?? NEUTRAL[k]) * age;
         sliders[k].w += age;
       }
     }
@@ -195,5 +197,5 @@ export function readTaste(log: Signal[], images: TasteImage[], now = Date.now())
     .slice(0, 12)
     .map(([key, n]) => ({ a: key.split("|")[0], b: key.split("|")[1], n }));
 
-  return { weights, affinity, words, contradictions: contradictions.slice(0, 2), pairs, proposal, defaults, evidence: known.length };
+  return { weights, affinity, words, contradictions: contradictions.slice(0, 2), pairs, proposal, defaults, mixes, evidence: known.length };
 }

@@ -7,14 +7,15 @@ import { embedImage } from "./embed";
 import { Library } from "./library";
 import { LOG_LIMIT, readTaste, type Signal, type SignalKind, type Taste } from "./taste";
 import {
-  clamp, isVersion, lerp, uid, VARIANTS,
-  type Direction, type Doc, type Params, type Placed, type Source, type Table, type Treatment, type VariantKey, type Version, type Words,
+  clamp, isVersion, lerp, mainMix, uid, upgrade, VARIANTS,
+  type Direction, type Doc, type MixKey, type Params, type Placed, type Role, type Source, type Table, type Treatment, type VariantKey, type Version, type Words,
 } from "./types";
 
 export const TILE = 190; // default width of a direction, in table units
 const AREA = 150 * 150; // every new image covers about the same area
 const UNDO_LIMIT = 80;
 const COALESCE_MS = 8000;
+export const MAX_SOURCES = 5;
 
 export interface Upload {
   id: string;
@@ -24,6 +25,7 @@ export interface Upload {
   h: number;
   siglip?: Float32Array;
   dino?: Float32Array;
+  subject?: Float32Array; // where the subject is, from the vision model
 }
 
 const emptyTable = (): Table => ({ id: uid("t"), objects: [], links: [], t: Date.now() });
@@ -95,7 +97,8 @@ class Store {
       const ids = new Set(objects.map((o) => o.id));
       return { ...t, objects, links: t.links.filter(([a, b]) => ids.has(a) && ids.has(b)) };
     });
-    return { ...doc, tables, saved: doc.saved.filter(known), table: tables.some((t) => t.id === doc.table) ? doc.table : tables[0].id };
+    const directions = Object.fromEntries(Object.entries(doc.directions).map(([k, d]) => [k, { ...d, versions: d.versions.map(upgrade) }]));
+    return { ...doc, directions, tables, saved: doc.saved.filter(known), table: tables.some((t) => t.id === doc.table) ? doc.table : tables[0].id };
   }
 
   private persist() {
@@ -275,21 +278,34 @@ class Store {
     const total = sources.reduce((s, x) => s + x.weight, 0) || 1;
     return {
       id: uid("v"), parents: [], params: { ...this.taste.defaults }, treat: {}, seed: Math.floor(Math.random() * 1e6), edits: {}, by: "combine", t: Date.now(),
+      mix: { press: 1 }, roles: {},
       ...from,
       sources: sources.map((s) => ({ ...s, weight: s.weight / total })),
     };
   }
 
+  // The ways to mix, best fit first. Among the close ones, the one this person
+  // has kept most often goes to the front.
+  mixOrder(refs: string[]): MixKey[] {
+    const { order } = this.lib.suggest(this.doc, refs);
+    const kept = this.taste.mixes;
+    const front = order.slice(0, 3).sort((a, b) => (kept[b] ?? 0) - (kept[a] ?? 0));
+    return [...front, ...order.slice(3)];
+  }
+
   // Combine objects into one direction. The objects become its sources.
   combine(ids: string[], x: number, y: number): string | null {
     const parts = this.table.objects.filter((o) => ids.includes(o.id));
-    const refs = [...new Set(parts.map((o) => this.refOf(o)))].slice(0, 5);
+    const refs = [...new Set(parts.map((o) => this.refOf(o)))].slice(0, MAX_SOURCES);
     if (refs.length < 2) return null;
     this.signal("combine", refs);
-    const v = this.newVersion(refs.map((ref) => ({ ref, weight: 1 })), { parents: refs.filter(isVersion) });
+    const v = this.newVersion(refs.map((ref) => ({ ref, weight: 1 })), {
+      parents: refs.filter(isVersion), roles: this.lib.suggest(this.doc, refs).roles, mix: { [this.mixOrder(refs)[0]]: 1 },
+    });
     const dir: Direction = { id: uid("d"), versions: [v], current: v.id };
     const obj: Placed = { id: uid("o"), kind: "direction", ref: dir.id, x, y, w: TILE, rot: 0 };
-    const gone = new Set(ids);
+    // Only what became a source leaves the table; a sixth image stays.
+    const gone = new Set(parts.filter((o) => refs.includes(this.refOf(o))).map((o) => o.id));
     this.commit(this.withTable(
       (t) => ({ ...t, objects: [...t.objects.filter((o) => !gone.has(o.id)), obj], links: t.links.filter(([a, b]) => !gone.has(a) && !gone.has(b)) }),
       { ...this.doc, directions: { ...this.doc.directions, [dir.id]: dir } }
@@ -307,12 +323,12 @@ class Store {
   }
 
   // Slider moves write a draft; letting go keeps it as a version.
-  draftWith(dir: string, change: { params?: Partial<Params>; sources?: Source[] }) {
+  draftWith(dir: string, change: { params?: Partial<Params>; sources?: Source[]; mix?: Version["mix"] }) {
     const base = this.current(dir);
     if (!base) return;
     this.draft = {
       dir,
-      version: { ...base, params: { ...base.params, ...change.params }, sources: change.sources ?? base.sources },
+      version: { ...base, params: { ...base.params, ...change.params }, sources: change.sources ?? base.sources, mix: change.mix ?? base.mix },
     };
     this.emit();
   }
@@ -324,7 +340,7 @@ class Store {
     const d = this.doc.directions[draft.dir];
     const last = d.versions[d.versions.length - 1];
     const v = { ...draft.version, by, t: Date.now(), words: undefined, render: undefined };
-    this.signal("refine", v.sources.map((s) => s.ref), { params: v.params });
+    this.signal("refine", v.sources.map((s) => s.ref), { params: v.params, mix: mainMix(v.mix) });
     // Moving the same slider again within seconds is one change, not many.
     const same = last.id === d.current && last.by === by && Date.now() - last.t < COALESCE_MS && !this.isSaved(last.id) && !this.referenced(last.id);
     if (same) this.setDirection({ ...d, versions: [...d.versions.slice(0, -1), { ...v, id: last.id, parents: last.parents }] });
@@ -335,20 +351,65 @@ class Store {
     return Object.values(this.doc.directions).some((d) => d.versions.some((v) => v.sources.some((s) => s.ref === id) || (v.id !== id && v.parents.includes(id))));
   }
 
-  // Six readings of the same direction, one toward each quality.
+  private child(dir: string, change: Partial<Version>) {
+    const base = this.current(dir);
+    const d = this.doc.directions[dir];
+    if (!base || !d) return;
+    this.draft = null;
+    const v: Version = { ...base, words: undefined, render: undefined, ...change, id: uid("v"), parents: [d.current], t: Date.now() };
+    this.signal("refine", v.sources.map((s) => s.ref), { params: v.params, mix: mainMix(v.mix) });
+    this.append(dir, v);
+  }
+
+  // Another way to mix the same sources.
+  setMix(dir: string, mix: MixKey) {
+    if (mainMix(this.current(dir)?.mix ?? {}) !== mix) this.child(dir, { mix: { [mix]: 1 }, by: "mix" });
+  }
+
+  // Give a role to the next source.
+  passRole(dir: string, role: Role) {
+    const v = this.current(dir);
+    if (!v) return;
+    const roles = this.lib.roles(this.doc, v);
+    const refs = v.sources.map((s) => s.ref);
+    const next = refs[(refs.indexOf(roles[role]) + 1) % refs.length];
+    // Form and material from one image is no combination: the other one moves.
+    const swap: Partial<Record<Role, string>> = {};
+    if (refs.length > 1 && role === "form" && roles.matter === next) swap.matter = roles.form;
+    if (refs.length > 1 && role === "matter" && roles.form === next) swap.form = roles.matter;
+    this.child(dir, { roles: { ...roles, ...swap, [role]: next }, by: "mix" });
+  }
+
+  setTitle(dir: string, title: string) {
+    const d = this.doc.directions[dir];
+    if (d && (d.title ?? "") !== title) this.setDirection({ ...d, title: title || undefined });
+  }
+
+  // Six readings of the same direction, one toward each quality. The next call
+  // gives the other six.
   vary(dir: string): Version[] {
     const d = this.doc.directions[dir];
     const base = this.current(dir)!;
+    const p = base.params;
     const move: Record<VariantKey, Partial<Params>> = {
-      minimal: { expression: base.params.expression * 0.35 },
-      expressive: { expression: lerp(base.params.expression, 1, 0.75) },
-      organic: { cohesion: lerp(base.params.cohesion, 1, 0.4) },
-      geometric: { contrast: lerp(base.params.contrast, 1, 0.4) },
-      futuristic: { interpretation: lerp(base.params.interpretation, 1, 0.3) },
-      playful: { expression: lerp(base.params.expression, 1, 0.35), contrast: lerp(base.params.contrast, 1, 0.3) },
+      minimal: { expression: p.expression * 0.35 },
+      expressive: { expression: lerp(p.expression, 1, 0.75) },
+      organic: { cohesion: lerp(p.cohesion, 1, 0.4) },
+      geometric: { contrast: lerp(p.contrast, 1, 0.4) },
+      futuristic: { interpretation: lerp(p.interpretation, 1, 0.2) },
+      playful: { expression: lerp(p.expression, 1, 0.35), contrast: lerp(p.contrast, 1, 0.3) },
+      soft: { contrast: p.contrast * 0.6, depth: p.depth * 0.7 },
+      raw: { contrast: lerp(p.contrast, 1, 0.6) },
+      retro: { depth: p.depth * 0.6 },
+      dark: { contrast: lerp(p.contrast, 1, 0.3) },
+      pattern: { depth: p.depth * 0.8 },
+      luxe: { depth: lerp(p.depth, 1, 0.4), contrast: lerp(p.contrast, 1, 0.3) },
     };
-    const made = VARIANTS.map((k) => ({
-      ...this.newVersion(base.sources, { by: "vary", parents: [base.id], params: { ...base.params, ...move[k] }, seed: Math.floor(Math.random() * 1e6) }),
+    const last = d.versions.filter((v) => v.by === "vary" && v.parents.length === 1).slice(-1)[0];
+    const second = last && VARIANTS.slice(0, 6).some((k) => (last.treat[k] ?? 0) >= 0.85);
+    const page = second ? VARIANTS.slice(6) : VARIANTS.slice(0, 6);
+    const made = page.map((k) => ({
+      ...this.newVersion(base.sources, { by: "vary", parents: [base.id], mix: base.mix, roles: base.roles, params: { ...p, ...move[k] }, seed: Math.floor(Math.random() * 1e6) }),
       treat: { ...scaleTreat(base.treat, 0.4), [k]: clamp((base.treat[k] ?? 0) + 0.85) },
     }));
     this.setDirection({ ...d, versions: [...d.versions, ...made] });
@@ -360,7 +421,7 @@ class Store {
     if (!d || d.current === version) return;
     const v = d.versions.find((x) => x.id === version);
     if (!v) return;
-    this.signal(signal, v.sources.map((s) => s.ref), { params: v.params });
+    this.signal(signal, v.sources.map((s) => s.ref), { params: v.params, mix: mainMix(v.mix) });
     this.setDirection({ ...d, current: version });
   }
 
@@ -385,7 +446,7 @@ class Store {
     for (const k of Object.keys(params) as (keyof Params)[]) params[k] = (A.params[k] + B.params[k]) / 2;
     const weight = new Map<string, number>();
     for (const s of [...A.sources, ...B.sources]) weight.set(s.ref, (weight.get(s.ref) ?? 0) + s.weight);
-    const v = this.newVersion([...weight].map(([ref, w]) => ({ ref, weight: w })).slice(0, 5), { by: "vary", parents: [a, b], params, treat, edits: { ...B.edits, ...A.edits } });
+    const v = this.newVersion([...weight].map(([ref, w]) => ({ ref, weight: w })).slice(0, MAX_SOURCES), { by: "vary", parents: [a, b], params, treat, mix: A.mix, roles: A.roles, edits: { ...B.edits, ...A.edits } });
     this.signal("combine", v.sources.map((s) => s.ref));
     this.append(dir, v);
     return v;
@@ -407,7 +468,7 @@ class Store {
     const v = this.current(dir);
     if (!o || !v) return;
     const ref = this.refOf(o);
-    if (v.sources.some((s) => s.ref === ref) || v.sources.length >= 5) return;
+    if (v.sources.some((s) => s.ref === ref) || v.sources.length >= MAX_SOURCES) return;
     const share = 1 / (v.sources.length + 1);
     const next: Version = {
       ...v, id: uid("v"), parents: [v.id], by: "blend", t: Date.now(), words: undefined, render: undefined,
@@ -468,7 +529,7 @@ class Store {
   toggleSaved(ref: string) {
     const on = !this.isSaved(ref);
     const v = isVersion(ref) ? this.lib.version(this.doc, ref) : undefined;
-    this.signal(on ? "save" : "unsave", [ref], v ? { params: v.params } : {});
+    this.signal(on ? "save" : "unsave", [ref], v ? { params: v.params, mix: mainMix(v.mix) } : {});
     this.commit({ ...this.doc, saved: on ? [ref, ...this.doc.saved] : this.doc.saved.filter((x) => x !== ref) });
   }
 
@@ -508,7 +569,7 @@ class Store {
     const thumb = URL.createObjectURL(u.blob);
     this.urls.set(u.id, thumb);
     this.lib.addUnread(u.id, thumb, u.w, u.h, u.video && URL.createObjectURL(u.video));
-    if (u.siglip && u.dino) this.lib.read(u.id, u.siglip, u.dino);
+    if (u.siglip && u.dino) this.lib.read(u.id, u.siglip, u.dino, u.subject);
   }
 
   async addUpload(u: Omit<Upload, "id">): Promise<string> {
@@ -523,10 +584,10 @@ class Store {
     const it = this.lib.get(id);
     if (!it || !this.lib.unread.has(id)) return;
     const blob = await (await fetch(it.thumb)).blob();
-    const { siglip, dino } = await embedImage(blob);
-    this.lib.read(id, siglip, dino);
+    const { siglip, dino, subject } = await embedImage(blob);
+    this.lib.read(id, siglip, dino, subject);
     const saved = await idb.get<Upload>("uploads", id).catch(() => undefined);
-    if (saved) await idb.put("uploads", id, { ...saved, siglip, dino });
+    if (saved) await idb.put("uploads", id, { ...saved, siglip, dino, subject });
   }
 }
 

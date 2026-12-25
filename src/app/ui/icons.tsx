@@ -28,6 +28,9 @@ export const Icon = {
   vary: () => (
     <Svg size={17} width={2}><circle cx="12" cy="12" r="2.4" fill="currentColor" /><path d="M12 3.2v2.6M12 18.2v2.6M4.4 7.6l2.2 1.3M17.4 15.1l2.2 1.3M4.4 16.4l2.2-1.3M17.4 8.9l2.2-1.3" /></Svg>
   ),
+  use: () => <Svg size={18} width={2}><rect x="4" y="4" width="9" height="13" rx="2" /><rect x="11" y="10" width="9" height="10" rx="2.6" fill="var(--ink)" /></Svg>,
+  take: () => <Svg size={18} width={2}><path d="M12 14V4M8.5 7.2L12 3.8l3.5 3.4" /><path d="M6 11.5v6a2.5 2.5 0 002.5 2.5h7a2.5 2.5 0 002.5-2.5v-6" /></Svg>,
+  back: () => <Svg size={20} width={2}><path d="M14.5 5.5L8 12l6.5 6.5" /></Svg>,
   text: () => <Svg><path d="M5 7h14M5 12h14M5 17h8" /></Svg>,
   picture: () => <Svg><rect x="4" y="5" width="16" height="14" rx="3.5" /><circle cx="9" cy="10" r="1.5" /><path d="M5 17l4.5-4 3 2.5L16 12l4 4" /></Svg>,
 };
@@ -46,4 +49,12 @@ export const Mark = {
   colour: () => <Svg width={1.8}><circle cx="9" cy="9.5" r="5" /><circle cx="15" cy="9.5" r="5" /><circle cx="12" cy="15" r="5" /></Svg>,
   taste: () => <Svg width={1.8}><circle cx="12" cy="12" r="3" fill="currentColor" /><circle cx="12" cy="12" r="8.2" strokeDasharray="1.5 3.6" /></Svg>,
   saved: () => <Icon.heart />,
+};
+
+// What a source gives: shape, surface, palette, light.
+export const RoleMark = {
+  form: () => <Svg size={18} width={1.9}><path d="M12 4l7.5 13.5h-15z" /></Svg>,
+  matter: () => <Svg size={18} width={1.9}><path d="M4 9c3-3 5 3 8 0s5 3 8 0M4 15c3-3 5 3 8 0s5 3 8 0" /></Svg>,
+  colour: () => <Svg size={18} width={1.9}><path d="M12 4s5.5 6 5.5 10a5.5 5.5 0 01-11 0C6.5 10 12 4 12 4z" /></Svg>,
+  light: () => <Svg size={18} width={1.9}><circle cx="12" cy="12" r="3.6" /><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18" /></Svg>,
 };

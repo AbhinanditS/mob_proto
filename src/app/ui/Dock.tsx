@@ -14,15 +14,16 @@ import { wordVector } from "../lexicon";
 import { session, type Dial as DialKey } from "../session";
 import { rankByText } from "../space";
 import { store } from "../store";
-import { promptOf, relate, type Material } from "../synth";
+import { promptOf, relate, sheetOf, type Material } from "../synth";
 import { clamp, isVersion, type Version } from "../types";
 import { makePicture } from "../writer";
-import { BlendDial, DialGlyph, ParamDial } from "./Dial";
+import { PIECES } from "../apply/pieces";
+import { BlendDial, DialGlyph, MixDial, ParamDial, RoleDial } from "./Dial";
 import { useAbilities, useDrag, useSession, useSnap, useStore } from "./hooks";
 import { Icon, Mark } from "./icons";
 import { MorphCard, SPRING } from "./Morph";
 
-const DIALS: DialKey[] = ["blend", "cohesion", "contrast", "expression", "interpretation"];
+const DIALS: DialKey[] = ["mix", "roles", "blend", "cohesion", "contrast", "expression", "interpretation", "depth", "scale", "light"];
 
 export function openTray(change: Partial<typeof session.state> = {}) {
   session.set({ kind: "tray", sheet: session.state.sheet === "full" ? "full" : "half", focus: null, buds: null, ...change });
@@ -30,7 +31,7 @@ export function openTray(change: Partial<typeof session.state> = {}) {
 
 function discard(ids: string[]) {
   store.remove(ids);
-  session.set({ selection: [], focus: null, buds: null });
+  session.set({ selection: [], focus: null, buds: null, use: null });
 }
 
 function moveToNewTable(ids: string[]) {
@@ -70,6 +71,7 @@ export function Dock({ stage, onAdd }: { stage: Stage | null; onAdd: () => void 
     if (open === "tray") return { id: "search", radius: 34, body: <Search onAdd={onAdd} /> };
     if (open === "tables") return { id: "tables", radius: 34, body: <NewTable /> };
     if (one?.kind === "direction") {
+      if (open === "take") return { id: "taking", radius: 34, body: <TakeBar /> };
       if (open === "detail") return { id: "detail", radius: 34, body: <DetailBar stage={stage} dir={one.ref} /> };
       if (s.buds) return { id: "buds", radius: 34, body: <Buds dir={one.ref} /> };
       return { id: "direction", radius: 32, body: <Direction stage={stage} objectId={one.id} dir={one.ref} /> };
@@ -80,7 +82,7 @@ export function Dock({ stage, onAdd }: { stage: Stage | null; onAdd: () => void 
   };
   const { id, radius, body } = panel();
 
-  const pull = s.sheet === "closed" && !s.dragging && (id === "idle" || id === "direction");
+  const pull = s.sheet === "closed" && !s.dragging && !s.use && (id === "idle" || id === "direction");
   return (
     <div className="dock" ref={wrap}>
       <MorphCard id={id} radius={radius} className={s.over === "bin" ? "hot" : ""}>
@@ -276,36 +278,74 @@ function Direction({ stage, objectId, dir }: { stage: Stage | null; objectId: st
   const v = st.current(dir);
   if (!d || !v) return null;
   const saved = st.isSaved(d.current);
+  const one = v.sources.length < 2;
+  const dial = one && (s.dial === "mix" || s.dial === "roles" || s.dial === "blend") ? "cohesion" : s.dial;
   return (
     <div className="direction">
       <div className="history">
         <Filmstrip stage={stage} dir={dir} versions={d.versions.filter((x) => !x.rejected)} current={d.current} />
         <button className="round plain" onClick={() => store.toggleSaved(d.current)} aria-label="Save" aria-pressed={saved}><Icon.heart on={saved} /></button>
-        <button className="round plain" onClick={() => session.set({ kind: "detail", sheet: "half" })} aria-label="Text of this direction"><Icon.text /></button>
-        <button className="round plain" onClick={() => discard([objectId])} aria-label="Remove"><Icon.bin /></button>
+        {!s.use && <button className="round plain" onClick={() => session.set({ kind: "detail", sheet: "half" })} aria-label="Text of this direction"><Icon.text /></button>}
+        {!s.use && <button className="round plain" onClick={() => discard([objectId])} aria-label="Remove"><Icon.bin /></button>}
       </div>
-      {s.dial === "blend" ? <BlendDial stage={stage} dir={dir} version={v} /> : <ParamDial dir={dir} k={s.dial} value={v.params[s.dial]} />}
-      <div className="row">
-        <div className="dials" role="tablist">
-          {DIALS.map((k) => (
-            <button key={k} role="tab" aria-selected={s.dial === k} aria-label={k} onClick={() => session.set({ dial: k })}>
-              {s.dial === k && <motion.i layoutId="dial-on" transition={SPRING} />}
-              <DialGlyph k={k} version={v} />
-            </button>
-          ))}
+      {dial === "mix" ? <MixDial key={dir} stage={stage} dir={dir} version={v} />
+        : dial === "roles" ? <RoleDial stage={stage} dir={dir} version={v} />
+        : dial === "blend" ? <BlendDial stage={stage} dir={dir} version={v} />
+        : <ParamDial dir={dir} k={dial} value={v.params[dial]} />}
+      <div className="dials" role="tablist">
+        {DIALS.filter((k) => !one || !["mix", "roles", "blend"].includes(k)).map((k) => (
+          <button key={k} role="tab" aria-selected={dial === k} aria-label={k} onClick={() => session.set({ dial: k })}>
+            {dial === k && <motion.i layoutId="dial-on" transition={SPRING} />}
+            <DialGlyph k={k} version={v} />
+          </button>
+        ))}
+      </div>
+      {s.use ? (
+        <div className="row">
+          <TitleField dir={dir} />
+          <button className="go black" onClick={() => session.set({ kind: "take", sheet: "half" })}><Icon.take />Take</button>
         </div>
-        <button
-          className="go"
-          onClick={() => {
-            store.vary(dir);
-            session.set({ buds: objectId });
-            requestAnimationFrame(() => stage?.reveal([objectId]));
-          }}
-        >
-          <Icon.vary />Vary
-        </button>
-      </div>
+      ) : (
+        <div className="row">
+          <button
+            className="go wide"
+            onClick={() => {
+              store.vary(dir);
+              session.set({ buds: objectId });
+              requestAnimationFrame(() => stage?.reveal([objectId]));
+            }}
+          >
+            <Icon.vary />Vary
+          </button>
+          <button className="go wide black" onClick={() => session.set({ use: objectId, piece: PIECES[0].key })}><Icon.use />Use</button>
+        </div>
+      )}
     </div>
+  );
+}
+
+// The words on the pieces: the name of the direction, or the person's own.
+function TitleField({ dir }: { dir: string }) {
+  const st = useStore();
+  const v = st.current(dir)!;
+  const own = st.direction(dir)?.title ?? "";
+  const [text, setText] = useState(own);
+  useEffect(() => setText(own), [own]);
+  useEffect(() => {
+    const t = setTimeout(() => store.setTitle(dir, text.trim()), 260);
+    return () => clearTimeout(t);
+  }, [text, dir]);
+  return (
+    <input
+      className="title-field" value={text} maxLength={48} placeholder={sheetOf(st.lib.reading(st.doc, v), v).name} aria-label="Title on the pieces" enterKeyHint="done" spellCheck={false}
+      onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+    />
+  );
+}
+
+function TakeBar() {
+  return (
+    <button className="seg wide" onClick={() => session.set({ sheet: "closed" })}><Icon.back />Back</button>
   );
 }
 

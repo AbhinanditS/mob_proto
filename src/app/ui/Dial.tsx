@@ -3,21 +3,26 @@
 // Controls that change a direction. All of them write a draft while they are
 // held and keep it as a version when they are let go.
 
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import type { Stage } from "../engine/stage";
 import type { Dial as DialKey } from "../session";
 import { store } from "../store";
-import { clamp, isVersion, lerp, type ParamKey, type Version } from "../types";
+import { MIX_WORDS } from "../synth";
+import { clamp, isVersion, lerp, mainMix, MIXES, ROLES, type ParamKey, type Role, type Version } from "../types";
 import { useDrag, useSnap } from "./hooks";
+import { RoleMark } from "./icons";
 import { SPRING } from "./Morph";
 
-const NAMES: Record<ParamKey, string> = { cohesion: "Cohesion", contrast: "Contrast", expression: "Expression", interpretation: "Interpretation" };
+const NAMES: Record<ParamKey, string> = { cohesion: "Cohesion", contrast: "Contrast", expression: "Expression", interpretation: "Interpretation", depth: "Depth", scale: "Scale", light: "Light" };
 const STATES: Record<ParamKey, string[]> = {
   cohesion: ["Apart", "Near", "Meeting", "Merged", "One"],
   contrast: ["Soft", "Gentle", "Clear", "Strong", "Hard"],
   expression: ["Hushed", "Restrained", "Even", "Expressive", "Loud"],
   interpretation: ["Literal", "Close", "Loose", "Abstract", "Strange"],
+  depth: ["Flat", "Shallow", "Carved", "Deep", "Sculpted"],
+  scale: ["Fine", "Small", "Natural", "Large", "Macro"],
+  light: ["Left", "Upper left", "Above", "Upper right", "Right"],
 };
 const stateOf = (k: ParamKey, x: number) => STATES[k][Math.min(4, Math.floor(x * 5))];
 
@@ -151,12 +156,95 @@ export function BlendDial({ stage, dir, version }: { stage: Stage | null; dir: s
   );
 }
 
+// Mix: every way to join these sources, already done. The pictures are the
+// controls.
+export function MixDial({ stage, dir, version }: { stage: Stage | null; dir: string; version: Version }) {
+  const strip = useRef<HTMLDivElement>(null);
+  const on = mainMix(version.mix);
+  const { sources, params, treat, roles, seed } = version;
+  const [order] = useState(() => {
+    const best = store.mixOrder(sources.map((s) => s.ref));
+    return [...best, ...MIXES.filter((m) => !best.includes(m))];
+  });
+  // Previews use the sliders as they are now, but not the leaning of a version,
+  // so the ways to mix can be told apart.
+  const previews = useMemo(
+    () => order.map((m) => ({ m, v: { ...version, id: `v-mix-${m}`, mix: { [m]: 1 }, treat: {}, edits: {} } as Version })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [order, sources, params, treat, roles, seed]
+  );
+  return (
+    <div className="mixes" ref={strip} role="radiogroup" aria-label="Mix">
+      {previews.map(({ m, v }) => (
+        <button key={m} role="radio" aria-checked={m === on} aria-label={MIX_WORDS[m].name} data-on={m === on || undefined} onClick={() => store.setMix(dir, m)}>
+          <Preview stage={stage} version={v} />
+          <span>{MIX_WORDS[m].name}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Preview({ stage, version }: { stage: Stage | null; version: Version }) {
+  const src = useSnap(stage, version);
+  const last = useRef<string | undefined>(undefined);
+  if (src) last.current = src;
+  return <i>{last.current && <img src={last.current} alt="" draggable={false} />}</i>;
+}
+
+const GIVES: Record<Role, string> = { form: "Form", matter: "Material", colour: "Colour", light: "Light" };
+
+// Roles: which source gives what. A tap passes the role on to the next one.
+export function RoleDial({ stage, dir, version }: { stage: Stage | null; dir: string; version: Version }) {
+  const roles = store.lib.roles(store.doc, version);
+  return (
+    <div className="roles">
+      {ROLES.map((r) => {
+        const Draw = RoleMark[r];
+        return (
+          <button key={r} onClick={() => store.passRole(dir, r)} aria-label={`${GIVES[r]} from another source`}>
+            <motion.i key={roles[r]} initial={{ rotateY: 80, opacity: 0.3 }} animate={{ rotateY: 0, opacity: 1 }} transition={SPRING}>
+              <SourceImage stage={stage} id={roles[r]} />
+            </motion.i>
+            <span><Draw />{GIVES[r]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 // The buttons show the value they control: circles that meet, a wave that grows.
 export function DialGlyph({ k, version }: { k: DialKey; version: Version }) {
   const p = version.params;
   const line = { stroke: "currentColor", strokeWidth: 1.8, fill: "none", strokeLinecap: "round", strokeLinejoin: "round" } as const;
   let body: React.ReactNode;
-  if (k === "blend") {
+  if (k === "mix") {
+    body = (
+      <>
+        <rect x="4" y="4" width="16" height="16" rx="5" {...line} />
+        <path d="M4.5 15c4-7 7 3 15-5v5a5 5 0 01-5 5H9.5a5 5 0 01-5-5z" fill="currentColor" />
+      </>
+    );
+  } else if (k === "roles") {
+    body = <path d="M5 8.5h11M13 5l3.5 3.5L13 12M19 15.5H8M11 12l-3.5 3.5L11 19" {...line} />;
+  } else if (k === "depth") {
+    const h = lerp(1, 8, p.depth);
+    body = <path d={`M3 17h5l1.5-${h.toFixed(1)}h5L16 17h5`} {...line} />;
+  } else if (k === "scale") {
+    const r = lerp(1.3, 5, p.scale);
+    const n = Math.max(1, Math.round(lerp(4, 1.6, p.scale)));
+    const at = Array.from({ length: n }, (_, i) => 12 + (i - (n - 1) / 2) * (16 / n));
+    body = <>{at.flatMap((x) => at.map((y) => <circle key={`${x}${y}`} cx={x} cy={y} r={r} fill="currentColor" />))}</>;
+  } else if (k === "light") {
+    const a = Math.PI + Math.PI * p.light;
+    body = (
+      <>
+        <circle cx="12" cy="14" r="5.5" {...line} />
+        <circle cx={12 + Math.cos(a) * 9} cy={14 + Math.sin(a) * 9} r="2.2" fill="currentColor" />
+      </>
+    );
+  } else if (k === "blend") {
     const x = 4 + 16 * version.sources[0].weight;
     body = (
       <>

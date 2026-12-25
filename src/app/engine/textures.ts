@@ -1,7 +1,8 @@
 // Images on the GPU. Every image has a 128 px cell in one array texture, so all
-// of them can be drawn at once. Images that are large on screen also get their
+// of them can be drawn at once. The alpha of a cell is the mask of its subject. Images that are large on screen also get their
 // own texture, loaded on demand and dropped when others need the room.
 
+import { refineMask } from "@/lib/subject";
 import { ATLAS, type Library } from "../library";
 import type { GL } from "./gl";
 
@@ -27,6 +28,7 @@ export class Textures {
   private loading = 0;
   private clock = 0;
   private atlas: ImageBitmap | null = null;
+  private cells: Uint8Array | null = null; // the whole atlas as RGBA, mask in alpha
   private videos = new Map<string, HTMLVideoElement>();
 
   constructor(private gl: GL, private lib: Library, private changed: (id: string | null) => void) {
@@ -58,15 +60,24 @@ export class Textures {
   }
 
   async load() {
-    const res = await fetch(ATLAS.url);
-    if (!res.ok) throw new Error(`Atlas: ${res.status}`);
-    const bitmap = await createImageBitmap(await res.blob());
+    const [res, sub] = await Promise.all([fetch(ATLAS.url), fetch(ATLAS.subjects)]);
+    if (!res.ok || !sub.ok) throw new Error(`Atlas: ${res.status} ${sub.status}`);
+    const [bitmap, masks] = await Promise.all([res.blob().then((b) => createImageBitmap(b)), sub.blob().then((b) => createImageBitmap(b))]);
     this.atlas = bitmap;
+    const colour = new PixelCanvas(bitmap.width, bitmap.height);
+    colour.ctx.drawImage(bitmap, 0, 0);
+    const px = new Uint8Array(colour.ctx.getImageData(0, 0, bitmap.width, bitmap.height).data.buffer);
+    colour.ctx.drawImage(masks, 0, 0, bitmap.width, bitmap.height);
+    const mk = colour.ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    for (let i = 3; i < px.length; i += 4) px[i] = mk[i - 3];
+    masks.close();
+    this.cells = px;
     this.lib.items.slice(0, this.lib.boardSize).forEach((it, i) => this.layers.set(it.id, i));
     this.nextLayer = this.lib.boardSize;
     this.fillAtlas(bitmap);
     this.readAtlasColours(bitmap);
     this.ready = true;
+    this.adopt();
     this.changed(null);
   }
 
@@ -76,10 +87,7 @@ export class Textures {
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.mini);
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, bitmap.width);
     gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, bitmap.height);
-    const canvas = new PixelCanvas(bitmap.width, bitmap.height);
-    canvas.ctx.drawImage(bitmap, 0, 0);
-    const px = canvas.ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-    const bytes = new Uint8Array(px.data.buffer);
+    const bytes = this.cells!;
     for (let i = 0; i < this.lib.boardSize; i++) {
       gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, (i % ATLAS.cols) * c);
       gl.pixelStorei(gl.UNPACK_SKIP_ROWS, Math.floor(i / ATLAS.cols) * c);
@@ -99,9 +107,32 @@ export class Textures {
     canvas.ctx.imageSmoothingQuality = "medium";
     canvas.ctx.drawImage(bitmap, 0, 0, canvas.w, canvas.h);
     for (let i = 0; i < this.lib.boardSize; i++) {
-      this.lib.setColours(this.lib.items[i].id, canvas.ctx.getImageData((i % ATLAS.cols) * s, Math.floor(i / ATLAS.cols) * s, s, s).data);
+      const it = this.lib.items[i];
+      this.lib.setColours(it.id, canvas.ctx.getImageData((i % ATLAS.cols) * s, Math.floor(i / ATLAS.cols) * s, s, s).data);
+      this.lib.setLook(it.id, this.cellOf(i), it.w / it.h);
     }
     this.lib.coloursReady();
+  }
+
+  private cellOf(i: number): Uint8Array {
+    const c = ATLAS.cell;
+    const wide = ATLAS.cols * c * 4;
+    const out = new Uint8Array(c * c * 4);
+    const x = (i % ATLAS.cols) * c * 4;
+    const y = Math.floor(i / ATLAS.cols) * c;
+    for (let r = 0; r < c; r++) out.set(this.cells!.subarray((y + r) * wide + x, (y + r) * wide + x + c * 4), r * c * 4);
+    return out;
+  }
+
+  // Images that were added are read into the atlas right away, so they have
+  // colours and a mask before anything needs them.
+  adopt() {
+    if (!this.ready) return;
+    for (const it of this.lib.items.slice(this.lib.boardSize)) this.layer(it.id);
+  }
+  // The vision model found the subject: make the cell again with its mask.
+  again(id: string) {
+    if (this.layers.has(id)) this.addCell(id);
   }
 
   // An upload or a render joins the atlas when it is first drawn.
@@ -117,6 +148,9 @@ export class Textures {
       canvas.ctx.drawImage(bitmap, 0, 0, ATLAS.cell, ATLAS.cell);
       bitmap.close();
       const px = canvas.ctx.getImageData(0, 0, ATLAS.cell, ATLAS.cell).data;
+      const mask = refineMask(px, ATLAS.cell, this.lib.subjects.get(id) ?? null);
+      for (let i = 0; i < mask.length; i++) px[i * 4 + 3] = mask[i];
+      this.lib.setLook(id, px, it.w / it.h);
       this.putCell(id, new Uint8Array(px.buffer));
       const small = new PixelCanvas(24, 24);
       small.ctx.drawImage(canvas.el, 0, 0, 24, 24);

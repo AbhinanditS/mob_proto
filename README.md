@@ -19,7 +19,10 @@ River is a table for images on your phone. You put images together, change how t
 | Press an image onto a direction and hold | It becomes one more source (up to five). |
 | Drag a source nearer to its direction | It gets more influence. Drag it far away to take it out. |
 | Slide along the filmstrip | The tile morphs through every version. Let go to stay. |
-| **Vary** | Six versions appear around the tile. Tap to choose, drag one onto another to combine them, drag one away to make it a new direction. |
+| **Mix** | Nine ways to join the same images, already rendered. Tap one. |
+| **Vary** | Six versions appear around the tile, and six more with the round arrow. Tap to choose, drag one onto another to combine them, drag one away to make it a new direction. |
+| **Use** | The direction on eleven real pieces. Swipe through them, move the sliders, type your own title. |
+| **Take** | Save a piece, the artwork, the cut-out or the material as PNG. Copy CSS variables, a Tailwind theme, JSON tokens or the prompt. |
 | Pull the dock up | The tray opens, or the text of the selected direction. |
 
 The tray has six arrangements: a spiral you can pull along, a wall, a 3D cloud with cluster names, a colour map, your taste, and saved things. Search works with words. You can add your own images and videos.
@@ -36,21 +39,37 @@ River keeps these apart, and draws them differently:
 
 A large distance is information, not a reason to refuse. Any images can be combined.
 
-## How a direction is made
+## How images are combined
+
+Each image gives something: its form, its material, its colour or its light. River decides who gives what from what it measures, and the roles can be changed with a tap.
+
+- The form is the subject of an image. The DINOv3 model that already reads the images also shows where the subject is (`src/lib/subject.ts`): patches of one object point the same way, so the picture can be cut in two. The mask then follows the pixels.
+- The material is the square of an image that is most like a surface (`src/app/look.ts`). A page of text is a poor material, so only its soft colours are used.
+
+The nine ways to mix make one surface out of form and material: Press, Wear, Window, Ink, Glass, Weave, Mosaic, Tint and Split. A shader does this from the pixels of the sources (`src/app/engine/shaders.ts`). It is not a generated picture. All values are continuous, so any mix or version morphs into any other.
+
+River starts with the mix that fits the pair by simple rules. Those rules are only a little better than chance, so all nine are always shown.
+
+## The words and the sliders
 
 Everything here runs on the device, and nothing is hard-coded per image.
 
-The words come from a lexicon of 179 style words in eight facets (`scripts/lexicon.ts`). Each word is embedded with the SigLIP2 text model, and each image is scored against each word. The sliders are operations on those scores (`src/app/synth.ts`):
+The words come from a lexicon of 179 style words in eight facets (`scripts/lexicon.ts`). Each word is embedded with the SigLIP2 text model, and each image is scored against each word. The words for the material come mostly from the image that gives the material, and so on. The sliders are operations on those scores (`src/app/synth.ts`) and on the surface at the same time:
 
 - Blend is the weight of each source.
-- Cohesion chooses the kind of mean, from "the loudest source wins" to "all sources must agree".
+- Cohesion goes from own colours to one shared palette and light, and from "the loudest source wins" to "all sources must agree".
 - Contrast rewards or removes the words that divide the sources.
-- Expression moves words along the line from restrained to expressive in the text model's space.
-- Interpretation replaces the sources' own words with those of images further out on the board.
-
-The tile is a study made by a shader from the pixels of the sources (`src/app/engine/shaders.ts`). It is not a generated picture. The same sliders drive it.
+- Expression goes from restrained to expressive.
+- Interpretation replaces the sources' own words with those of images further out on the board, and lets the surface distort itself.
+- Depth, Scale and Light change only the surface.
 
 Every slider change and every variation is kept as a version with its sources, settings and text. Text that you type over stays as you wrote it when sliders move.
+
+## Using a direction
+
+A direction is also a small design system (`src/app/system.ts`): ground, surface, ink, accent, type, corners, density. The colours come from the palette and are moved until text can be read: at least 7:1 for text and 4.5:1 for buttons and small text. The tests check this on many pairs in all versions.
+
+The pieces (`src/app/apply/pieces.ts`) are drawn from that system: poster, app, icon, website, cover, pack, card, wallpaper, interface kit, pattern and slide. The type facet decides the typeface, so you can type a different one over it. All typefaces are free Google Fonts, served from the app itself.
 
 ## Taste
 
@@ -104,7 +123,7 @@ Put the original images in `public/images`, then run:
 npm run precompute
 ```
 
-This makes the thumbnails, the vectors, the 3D layout, the clusters and their names (`src/data/space.json`), then the lexicon and the atlas. Without `public/images`, it rebuilds from the thumbnails that `src/data/space.json` lists. The first run downloads about 1 GB of models. Results are cached in `.cache/precompute`.
+This makes the thumbnails, the vectors, the 3D layout, the clusters and their names (`src/data/space.json`), then the lexicon, the atlas and the subject masks. Without `public/images`, it rebuilds from the thumbnails that `src/data/space.json` lists. The first run downloads about 1 GB of models. Results are cached in `.cache/precompute`.
 
 After a change to the word list only:
 

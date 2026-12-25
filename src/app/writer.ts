@@ -65,6 +65,8 @@ export async function writeVersion(v: Version, snap: Snap, signal: AbortSignal):
     palette: reading.palette.map((p) => `${hex(p.lab)} ${colourName(p.lab)}`),
     tension: reading.tension ?? [],
     sliders: treatmentWords(v.params, v.treat, v.sources.length > 1),
+    // The lines of the prompt that say what each image gives and how they join.
+    how: promptOf(reading, v).split("\n").filter((l) => /^(References|Combine): /.test(l)).join(" "),
     keep: v.edits,
   }, signal);
   if (!signal.aborted) store.attach(v.id, { words });
