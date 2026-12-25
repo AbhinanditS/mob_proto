@@ -15,13 +15,13 @@ import sharp from "sharp";
 import {
   AutoModel,
   AutoProcessor,
-  AutoTokenizer,
   RawImage,
-  SiglipTextModel,
   SiglipVisionModel,
 } from "@huggingface/transformers";
-import { DINO_MODEL, SIGLIP_MODEL, TEXT_MAX_LENGTH, TEXT_TEMPLATES, prepareText } from "../src/model";
+import { DINO_MODEL, SIGLIP_MODEL } from "../src/model";
 import { centered, decodeHalf, encodeHalf, fuse, normalize } from "../src/lib/vectors";
+import { buildLexicon } from "./lexicon";
+import { embedTerms, loadCache, saveCache } from "./text-vectors";
 import { BROAD, SPECIFIC } from "./vocabulary";
 import {
   affinity,
@@ -43,7 +43,6 @@ const IMAGES_DIR = path.join(ROOT, "public", "images");
 const THUMBS_DIR = path.join(ROOT, "public", "thumbs");
 const OUT_FILE = path.join(ROOT, "src", "data", "space.json");
 const LEGACY_FILE = path.join(ROOT, "src", "embeddings.json");
-const CACHE_DIR = path.join(ROOT, ".cache", "precompute");
 
 const WEIGHTS = { siglip: 0.5, dino: 0.5 };
 const THUMB_SIZE = 768; // also the size every image is embedded from
@@ -102,18 +101,6 @@ async function collectSources(): Promise<Source[]> {
   return list.map((it) => ({ id: it.id, thumb: it.thumb, w: it.w, h: it.h, input: path.join(ROOT, "public", it.thumb) }));
 }
 
-// ---- cache: vectors keyed by source file and model, so re-runs only embed what changed
-
-function loadCache(name: string): Record<string, string> {
-  const file = path.join(CACHE_DIR, `${name}.json`);
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-}
-
-function saveCache(name: string, data: Record<string, string>) {
-  fs.mkdirSync(CACHE_DIR, { recursive: true });
-  fs.writeFileSync(path.join(CACHE_DIR, `${name}.json`), JSON.stringify(data));
-}
-
 // Every image is embedded from the same 768px rendition the browser shows, with
 // transparency flattened onto white, so originals and thumbnails give the same
 // vectors.
@@ -164,34 +151,6 @@ async function embedImages(sources: Source[]): Promise<{ siglip: Vec[]; dino: Ve
     dino.push(b ? decodeHalf(b) : new Float32Array(0));
   });
   return { siglip, dino };
-}
-
-// One vector per term: the normalized mean over the prompt templates.
-async function embedTerms(terms: string[]): Promise<Vec[]> {
-  const cache = loadCache("text");
-  const prompts = terms.flatMap((t) => TEXT_TEMPLATES.map((tpl) => prepareText(tpl.replace("{}", t))));
-  const missing = [...new Set(prompts.filter((p) => !cache[`${SIGLIP_MODEL}|${p}`]))];
-  if (missing.length > 0) {
-    console.log(`Embedding ${missing.length} vocabulary prompts…`);
-    const tokenizer = await AutoTokenizer.from_pretrained(SIGLIP_MODEL);
-    const model = await SiglipTextModel.from_pretrained(SIGLIP_MODEL, { dtype: "q8" });
-    for (const p of missing) {
-      const inputs = tokenizer(p, { padding: "max_length", truncation: true, max_length: TEXT_MAX_LENGTH });
-      const v = Float32Array.from((await model(inputs)).pooler_output.data as Float32Array);
-      cache[`${SIGLIP_MODEL}|${p}`] = encodeHalf(v);
-    }
-    saveCache("text", cache);
-  }
-  return terms.map((t) => {
-    const acc = new Float32Array(decodeHalf(cache[`${SIGLIP_MODEL}|${prepareText(TEXT_TEMPLATES[0].replace("{}", t))}`]).length);
-    for (const tpl of TEXT_TEMPLATES) {
-      const v = decodeHalf(cache[`${SIGLIP_MODEL}|${prepareText(tpl.replace("{}", t))}`]);
-      normalize(v);
-      for (let i = 0; i < acc.length; i++) acc[i] += v[i];
-    }
-    normalize(acc);
-    return acc;
-  });
 }
 
 const round = (x: number) => Math.round(x * 1e4) / 1e4;
@@ -287,6 +246,7 @@ async function main() {
   fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
   fs.writeFileSync(OUT_FILE, JSON.stringify(out));
   console.log(`Wrote ${OUT_FILE} (${(fs.statSync(OUT_FILE).size / 1e6).toFixed(2)} MB)`);
+  await buildLexicon();
   for (let c = 0; c < kCoarse; c++) {
     console.log(`  ${clusters[c].label.toUpperCase()} (${clusters[c].size})`);
     for (const cl of clusters) if (cl.level === 1 && cl.parent === c) console.log(`    ${cl.label} (${cl.size})`);

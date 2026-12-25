@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
+import { withDialKit } from "dialkit/next";
 
 const nextConfig: NextConfig = {
+  devIndicators: false, // it covers the dock on a phone
   // @huggingface/transformers is used ONLY client-side (the text-query
   // embedding runs in a browser click handler, never during SSR/prerender),
   // but it pulls in Node-only deps (onnxruntime-node, sharp) whose native
@@ -29,4 +31,5 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// In development, DialKit's Save button writes tuned values back to src/app/Tune.tsx.
+export default withDialKit(nextConfig);

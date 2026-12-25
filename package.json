@@ -7,20 +7,22 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "precompute": "tsx scripts/precompute.ts"
+    "precompute": "tsx scripts/precompute.ts",
+    "lexicon": "tsx scripts/lexicon.ts",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.0.0",
+    "dialkit": "^3.0.2",
+    "motion": "^15.0.3",
     "next": "^15.1.7",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "three": "^0.185.0"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/node": "^20",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/three": "^0.185.0",
     "eslint": "^9",
     "eslint-config-next": "^15.1.7",
     "sharp": "^0.33.5",
