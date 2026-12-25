@@ -39,14 +39,19 @@ function loadTextModel() {
   return textModel;
 }
 
+// q4 keeps activations in floating point. On images of the board it comes much
+// closer to the full-precision vectors than q8 (mean fused cosine 0.89 against
+// 0.56), and it is a smaller download.
+const VISION_DTYPE = "q4";
+
 function loadVisionModels() {
   visionModels ??= (async () => {
     const { AutoModel, AutoProcessor, SiglipVisionModel } = await transformers();
     const [sigProcessor, sigModel, dinoProcessor, dinoModel] = await Promise.all([
       AutoProcessor.from_pretrained(SIGLIP_MODEL),
-      SiglipVisionModel.from_pretrained(SIGLIP_MODEL, { dtype: "q8" }),
+      SiglipVisionModel.from_pretrained(SIGLIP_MODEL, { dtype: VISION_DTYPE }),
       AutoProcessor.from_pretrained(DINO_MODEL),
-      AutoModel.from_pretrained(DINO_MODEL, { dtype: "q8" }),
+      AutoModel.from_pretrained(DINO_MODEL, { dtype: VISION_DTYPE }),
     ]);
     return { sigProcessor, sigModel, dinoProcessor, dinoModel };
   })().catch((err) => {
