@@ -4,7 +4,9 @@
 
 import { dot } from "@/lib/vectors";
 import { readColours, type ColourRead } from "./colour";
+import qualities from "@/data/qualities.json";
 import { readAxes, readWords, TERMS } from "./lexicon";
+import { measure } from "./measure";
 import { PLAIN_LOOK, readLook, type Look } from "./look";
 import { fusedVector, loadSpace, placeUpload, type SpaceCluster, type SpaceItem } from "./space";
 import { ringWords, synthesize, targetVector, type Material, type Reading } from "./synth";
@@ -24,12 +26,15 @@ export class Library {
   private axes = new Map<string, number[]>();
   private colours = new Map<string, ColourRead>();
   private looks = new Map<string, Look>();
+  // Plain qualities from the pixels, see measure.ts.
+  measures = new Map<string, number[]>(space.items.map((it, i) => [it.id, (qualities as number[][])[i]]));
   private readings = new Map<string, Reading>();
   colourRev = 0; // changes when any image gets its colours
   private pairSample: Float32Array | null = null;
   private listeners = new Set<() => void>();
   unread = new Set<string>(); // uploads the vision models have not finished
   subjects = new Map<string, Float32Array>(); // patch masks of images that were added
+  parts = new Map<string, Int8Array>(); // what every part of an added image looks like
   onSubject: ((id: string) => void) | null = null; // the stage makes the cell again
 
   onChange(fn: () => void) {
@@ -55,6 +60,7 @@ export class Library {
   // `rgba` is the 128 px rendition with the subject mask as alpha.
   setLook(ref: string, rgba: ArrayLike<number>, aspect: number) {
     this.looks.set(ref, readLook(rgba, aspect));
+    if (!this.measures.has(ref) && this.index.has(ref)) this.measures.set(ref, measure(rgba, aspect));
   }
   // Versions are looked at when they are first drawn (see specimen.ts).
   lookOf = (ref: string): Look => this.looks.get(ref) ?? PLAIN_LOOK;

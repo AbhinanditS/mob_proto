@@ -28,7 +28,11 @@ export const Icon = {
   vary: () => (
     <Svg size={17} width={2}><circle cx="12" cy="12" r="2.4" fill="currentColor" /><path d="M12 3.2v2.6M12 18.2v2.6M4.4 7.6l2.2 1.3M17.4 15.1l2.2 1.3M4.4 16.4l2.2-1.3M17.4 8.9l2.2-1.3" /></Svg>
   ),
-  options: () => <Svg><rect x="4.5" y="4.5" width="6" height="6" rx="1.8" /><rect x="13.5" y="4.5" width="6" height="6" rx="1.8" /><rect x="4.5" y="13.5" width="6" height="6" rx="1.8" /><path d="M16.5 13.6v5.8M13.6 16.5h5.8" /></Svg>,
+  play: () => (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M4 7.2C4 5.4 5.4 4 7.2 4h4.1v8.6L4 14.4zM13 4h3.8C18.6 4 20 5.4 20 7.2v2.3l-7 2.4zM20 11.3v5.5c0 1.8-1.4 3.2-3.2 3.2h-1.6L13 13.7zM11.4 14.2L13.5 20H7.2C5.4 20 4 18.6 4 16.8v-.8z" />
+    </svg>
+  ),
   use: () => <Svg size={18} width={2}><rect x="4" y="4" width="9" height="13" rx="2" /><rect x="11" y="10" width="9" height="10" rx="2.6" fill="var(--ink)" /></Svg>,
   take: () => <Svg size={18} width={2}><path d="M12 14V4M8.5 7.2L12 3.8l3.5 3.4" /><path d="M6 11.5v6a2.5 2.5 0 002.5 2.5h7a2.5 2.5 0 002.5-2.5v-6" /></Svg>,
   back: () => <Svg size={20} width={2}><path d="M14.5 5.5L8 12l6.5 6.5" /></Svg>,

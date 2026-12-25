@@ -30,6 +30,7 @@ export class Textures {
   private atlas: ImageBitmap | null = null;
   private cells: Uint8Array | null = null; // the whole atlas as RGBA, mask in alpha
   private videos = new Map<string, HTMLVideoElement>();
+  private added = new Map<string, Uint8Array>(); // cells of images that were added
 
   constructor(private gl: GL, private lib: Library, private changed: (id: string | null) => void) {
     this.setup();
@@ -124,6 +125,12 @@ export class Textures {
     return out;
   }
 
+  // The 128 px cell of an image, its subject mask in alpha.
+  pixels(id: string): Uint8Array | null {
+    const i = this.lib.indexOf(id);
+    return i < 0 || !this.cells ? null : i < this.lib.boardSize ? this.cellOf(i) : (this.added.get(id) ?? null);
+  }
+
   // Images that were added are read into the atlas right away, so they have
   // colours and a mask before anything needs them.
   adopt() {
@@ -152,6 +159,7 @@ export class Textures {
       for (let i = 0; i < mask.length; i++) px[i * 4 + 3] = mask[i];
       this.lib.setLook(id, px, it.w / it.h);
       this.putCell(id, new Uint8Array(px.buffer));
+      this.added.set(id, new Uint8Array(px.buffer));
       const small = new PixelCanvas(24, 24);
       small.ctx.drawImage(canvas.el, 0, 0, 24, 24);
       this.lib.setColours(id, small.ctx.getImageData(0, 0, 24, 24).data);

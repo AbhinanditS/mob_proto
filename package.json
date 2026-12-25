@@ -9,6 +9,7 @@
     "lint": "eslint",
     "precompute": "tsx scripts/precompute.ts",
     "lexicon": "tsx scripts/lexicon.ts",
+    "details": "tsx scripts/details.ts",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {

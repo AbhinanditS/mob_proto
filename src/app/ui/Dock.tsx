@@ -2,8 +2,8 @@
 
 // The dock: one surface at the thumb that becomes whatever the moment needs.
 // Nothing selected: start points. One image: what can be done with it. Several:
-// how they relate, and Options. Options on show: the next direction. A
-// direction: its sliders and versions. Holding something: a bin.
+// how they relate, and Play. A way of playing: its controls. A direction: its
+// sliders and versions. Holding something: a bin.
 
 import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -16,13 +16,12 @@ import { rankByText } from "../space";
 import { store } from "../store";
 import { promptOf, relate, sheetOf, type Material } from "../synth";
 import { clamp, isVersion, type Version } from "../types";
-import { makePicture } from "../writer";
 import { PIECES } from "../apply/pieces";
 import { BlendDial, DialGlyph, MixDial, ParamDial, RoleDial } from "./Dial";
-import { useAbilities, useDrag, useSession, useSnap, useStore } from "./hooks";
+import { useDrag, useSession, useSnap, useStore } from "./hooks";
 import { Icon, Mark } from "./icons";
 import { MorphCard, SPRING } from "./Morph";
-import { openStudy, StudyDock, useStudies } from "./Study";
+import { openPlay, PlayDock } from "./Play";
 
 const DIALS: DialKey[] = ["mix", "roles", "blend", "cohesion", "contrast", "expression", "interpretation", "depth", "scale", "light"];
 
@@ -43,7 +42,6 @@ function moveToNewTable(ids: string[]) {
 export function Dock({ stage, onAdd }: { stage: Stage | null; onAdd: () => void }) {
   const s = useSession();
   const st = useStore();
-  const list = useStudies();
   const wrap = useRef<HTMLDivElement>(null);
   const objects = s.selection.map((id) => st.object(id)).filter((o) => !!o);
   const one = objects.length === 1 ? objects[0] : undefined;
@@ -69,20 +67,19 @@ export function Dock({ stage, onAdd }: { stage: Stage | null; onAdd: () => void 
 
   const panel = (): { id: string; radius: number; body: React.ReactNode } => {
     if (s.dragging) return { id: "bin", radius: 34, body: <Bin stage={stage} /> };
-    const study = list.get(s.study);
-    if (study) return { id: "study", radius: 32, body: <StudyDock stage={stage} study={study} /> };
+    if (s.play) return { id: s.play, radius: 32, body: <PlayDock mode={s.play} /> };
     const open = s.sheet !== "closed" ? s.kind : null;
     if (open === "tray") return { id: "search", radius: 34, body: <Search onAdd={onAdd} /> };
     if (open === "tables") return { id: "tables", radius: 34, body: <NewTable /> };
     if (one?.kind === "direction") {
       if (open === "take") return { id: "taking", radius: 34, body: <TakeBar /> };
-      if (open === "detail") return { id: "detail", radius: 34, body: <DetailBar stage={stage} dir={one.ref} /> };
+      if (open === "detail") return { id: "detail", radius: 34, body: <DetailBar dir={one.ref} /> };
       if (s.buds) return { id: "buds", radius: 34, body: <Buds dir={one.ref} /> };
       return { id: "direction", radius: 32, body: <Direction stage={stage} objectId={one.id} dir={one.ref} /> };
     }
     if (one) return { id: "image", radius: 34, body: <Single stage={stage} id={one.id} refId={one.ref} /> };
     if (several) return { id: "many", radius: 32, body: <Many stage={stage} ids={several.split(",")} /> };
-    return { id: "idle", radius: 34, body: <Idle onAdd={onAdd} /> };
+    return { id: "idle", radius: 34, body: <Idle /> };
   };
   const { id, radius, body } = panel();
 
@@ -122,14 +119,14 @@ function Tool({ icon, label, onClick, active }: { icon: React.ReactNode; label: 
   );
 }
 
-function Idle({ onAdd }: { onAdd: () => void }) {
+function Idle() {
   return (
     <div className="idle">
       <button className="seg" onClick={() => openTray({ pattern: session.state.pattern === "taste" ? "spiral" : session.state.pattern, near: null, query: null })}>
         <Mark.spiral />Explore
       </button>
       <hr />
-      <button className="seg" onClick={onAdd}>Add</button>
+      <button className="seg" onClick={() => openPlay([])}><Icon.play />Play</button>
       <hr />
       <button className="seg" onClick={() => openTray({ pattern: "taste", near: null, query: null })}>Taste</button>
       <button
@@ -199,7 +196,7 @@ function Single({ stage, id, refId }: { stage: Stage | null; id: string; refId: 
   const { focus } = useSession();
   return (
     <div className="tools">
-      <Tool icon={<Icon.options />} label="Options" onClick={() => openStudy([refId])} />
+      <Tool icon={<Icon.play />} label="Play" onClick={() => openPlay([refId])} />
       <Tool icon={<Icon.similar />} label="Similar" onClick={() => openTray({ near: refId, query: null, pattern: "spiral", selection: [] })} />
       {!focus && <Tool icon={<Icon.expand />} label="Open" onClick={() => stage?.focus(id)} />}
       <Tool icon={<Icon.heart on={st.isSaved(refId)} />} label="Save" active={st.isSaved(refId)} onClick={() => store.toggleSaved(refId)} />
@@ -251,7 +248,8 @@ function Many({ stage, ids }: { stage: Stage | null; ids: string[] }) {
         <button className="round" onClick={() => session.select(store.duplicate(ids))} aria-label="Copy"><Icon.copy /></button>
         <button className="round" onClick={() => moveToNewTable(ids)} aria-label="New table with these"><Icon.table /></button>
         <button className="round" onClick={() => discard(ids)} aria-label="Remove"><Icon.bin /></button>
-        <button className="go" disabled={new Set(refs).size < 2} onClick={() => openStudy(refs)}>Options</button>
+        <button className="round" disabled={new Set(refs).size < 2} onClick={() => stage?.combine(ids)} aria-label="Blend"><Icon.vary /></button>
+        <button className="go" onClick={() => openPlay(refs)}><Icon.play />Play</button>
       </div>
     </div>
   );
@@ -438,11 +436,9 @@ function NewTable() {
   );
 }
 
-function DetailBar({ stage, dir }: { stage: Stage | null; dir: string }) {
+function DetailBar({ dir }: { dir: string }) {
   const st = useStore();
-  const can = useAbilities();
   const [done, setDone] = useState(false);
-  const [busy, setBusy] = useState(false);
   const v = st.current(dir);
   if (!v) return null;
   const copy = async () => {
@@ -454,30 +450,9 @@ function DetailBar({ stage, dir }: { stage: Stage | null; dir: string }) {
       session.set({ status: "Copy is blocked here" });
     }
   };
-  const picture = async () => {
-    if (!stage || busy) return;
-    setBusy(true);
-    try {
-      const blob = await makePicture(v, (x, size) => stage.specimens.snapshot(x, size));
-      const bitmap = await createImageBitmap(blob);
-      const id = await store.addUpload({ blob, w: bitmap.width, h: bitmap.height });
-      bitmap.close();
-      store.attach(v.id, { render: id });
-      const spot = stage.freeSpot(150, 1);
-      store.place(id, spot.x, spot.y);
-      session.set({ sheet: "closed" });
-      setTimeout(() => stage.frameAll(), 60);
-      store.readUpload(id).catch((err) => console.warn("Not read by the vision models:", err));
-    } catch (err) {
-      session.set({ status: err instanceof Error ? err.message : "No picture" });
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <div className="row pad">
       <button className="go black" onClick={copy}>{done ? <Icon.check /> : <Icon.copy />}{done ? "Copied" : "Copy prompt"}</button>
-      {can.picture && <button className={`go${busy ? " busy" : ""}`} onClick={picture} disabled={busy}><Icon.picture />Picture</button>}
     </div>
   );
 }

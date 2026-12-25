@@ -20,6 +20,7 @@ import { FULL_VS, GOO_FS, GOO_MAX, GROUND_FS, SPRITE_FS, SPRITE_VS } from "./sha
 import { Specimens } from "./specimen";
 import { project, rubber, Spring, type Feel } from "./spring";
 import { Textures } from "./textures";
+import { Player } from "../play/player";
 import { tune } from "./tune";
 
 const GROUND: [number, number, number] = [0.949, 0.949, 0.945];
@@ -111,13 +112,11 @@ export class Stage {
   safeTop = 0;
   safeBottom = 0;
   onCombine: ((objectId: string) => void) | null = null;
-  // Objects pressed together. True when something else takes over from the
-  // blend on the device.
-  onFuse: ((objectIds: string[]) => boolean) | null = null;
 
   private gl: GL;
   private tex: Textures;
   specimens: Specimens;
+  player: Player;
   private batch!: SpriteBatch;
   private sprite!: Program;
   private ground!: Program;
@@ -187,6 +186,7 @@ export class Stage {
       this.wake();
     });
     this.specimens = new Specimens(gl, store.lib, this.tex, () => store.doc);
+    this.player = new Player(gl, this.tex, () => this.wake());
     this.setup();
     store.lib.onSubject = (id) => this.tex.again(id);
     this.tex.load().catch((err) => {
@@ -209,6 +209,7 @@ export class Stage {
     on("pointercancel", this.cancel);
     on("pointerleave", (e) => {
       if (e.pointerType === "mouse") this.hover = null;
+      this.player.leave();
       this.wake();
     });
     on("wheel", this.wheel, { passive: false });
@@ -221,6 +222,7 @@ export class Stage {
       this.lost = false;
       this.setup();
       this.tex.restore();
+      this.player.restore();
       this.wake();
     });
     this.resize();
@@ -252,6 +254,8 @@ export class Stage {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
+
+  pixels = (id: string) => this.tex.pixels(id);
 
   dispose() {
     this.dead = true;
@@ -872,6 +876,7 @@ export class Stage {
     this.pressAt = { x, y, t: e.timeStamp };
     this.mouse = e.pointerType === "mouse";
     this.lifted = -1;
+    if (this.player.on) return this.player.down(x, y);
     this.speed = { x: 0, y: 0, px: x, py: y };
     this.coasting = false;
 
@@ -936,6 +941,11 @@ export class Stage {
   private move = (e: PointerEvent) => {
     const { x, y } = this.local(e);
     const f = this.fingers.get(e.pointerId);
+    if (this.player.on) {
+      if (f && this.fingers.size === 1) this.player.move(x, y);
+      else if (!f && e.pointerType === "mouse") this.canvas.style.cursor = this.player.hover(x, y) ? "pointer" : "";
+      return;
+    }
     if (!f) {
       if (e.pointerType === "mouse") {
         this.hover = y > this.sheetTop + HEADER && session.state.kind === "tray" ? { x, y } : null;
@@ -1106,6 +1116,10 @@ export class Stage {
     const f = this.fingers.get(e.pointerId);
     if (!f) return;
     this.fingers.delete(e.pointerId);
+    if (this.player.on) {
+      if (this.fingers.size === 0) this.player.up(this.local(e).x, this.local(e).y, e.timeStamp - this.pressAt.t < 480 || this.mouse);
+      return;
+    }
     const p = this.press;
     if (this.mouse) this.point(f.x, f.y);
     if (!p) return;
@@ -1141,6 +1155,7 @@ export class Stage {
 
   private cancel = (e: PointerEvent) => {
     this.fingers.delete(e.pointerId);
+    if (this.player.on) return this.player.cancel();
     const p = this.press;
     if (p?.kind === "pinch") return this.endPinch(p);
     this.press = null;
@@ -1420,6 +1435,7 @@ export class Stage {
     e.preventDefault();
     const { x, y } = this.local(e);
     this.wake();
+    if (this.player.on) return this.player.wheel(e.deltaY);
     if (y > this.sheetTop && session.state.kind === "tray" && this.pattern) {
       const lim = this.pattern.limits(this.view());
       this.trayCoast = false;
@@ -1461,6 +1477,12 @@ export class Stage {
     this.again = false;
     let busy = false;
     try {
+      if (this.player.covers) {
+        // Only the open way of playing is drawn; the table waits as it is.
+        busy = this.player.step(dt, this.W, this.H, this.safeTop + 66, this.dockInset + 2);
+        busy = this.tex.step(dt) || busy;
+        this.player.draw(this.canvas.width, this.canvas.height, this.dpr, this.H);
+      } else {
       busy = this.hold(dt);
       this.sync();
       this.syncTray();
@@ -1470,6 +1492,7 @@ export class Stage {
       busy = this.tex.step(dt) || busy;
       this.draw();
       this.place();
+      }
     } finally {
       this.inFrame = false;
     }
@@ -1622,25 +1645,7 @@ export class Stage {
       requestAnimationFrame(() => this.reveal([dir.id]));
       buzz(18);
       this.onCombine?.(dir.id);
-    } else if (this.onFuse?.([...own, target])) this.beside(own, target);
-    else this.combine([...own, target]);
-  }
-
-  // Lay what was held next to the object it was pressed onto.
-  private beside(own: string[], target: string) {
-    const t = this.nodes.get(target);
-    if (!t) return;
-    const moved = new Map<string, Partial<Placed>>();
-    let x = t.x.x + t.w.x / 2;
-    for (const k of own) {
-      const n = this.nodes.get(k);
-      if (!n) continue;
-      moved.set(k, { x: x + 12 + n.w.to / 2, y: t.y.x });
-      x += 12 + n.w.to;
-    }
-    store.settle(moved, null);
-    session.select([target, ...own]);
-    buzz(18);
+    } else this.combine([...own, target]);
   }
 
   // A held object at the edge of the screen moves the table.
