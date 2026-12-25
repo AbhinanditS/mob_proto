@@ -16,6 +16,8 @@ import { store } from "../store";
 import { facetTitle, references, sheetOf } from "../synth";
 import { FACETS, isVersion, type Table, type Version } from "../types";
 import { observeTaste } from "../writer";
+import { artFile, give, pieceFiles, textOf } from "../take";
+import { PIECES } from "../apply/pieces";
 import { useAbilities, useDrag, useSession, useSnap, useStore } from "./hooks";
 import { Mark } from "./icons";
 import { SPRING } from "./Morph";
@@ -32,7 +34,7 @@ export function Sheet({ stage }: { stage: Stage | null }) {
   const open = s.sheet !== "closed" && s.kind === "tray";
   return (
     <>
-    <div className={`sheet${s.sheet === "full" ? " full" : ""}`} ref={(el) => void (stage && (stage.hooks.sheet = el))}>
+    <div className={`sheet${s.sheet === "full" ? " full" : ""}${s.kind === "take" ? " solid" : ""}`} ref={(el) => void (stage && (stage.hooks.sheet = el))}>
       <div className="sheet-top" {...drag}><i /></div>
       {s.kind === "tray" && (
         <>
@@ -42,6 +44,7 @@ export function Sheet({ stage }: { stage: Stage | null }) {
       )}
       {s.kind === "detail" && <Detail stage={stage} />}
       {s.kind === "tables" && <Tables stage={stage} />}
+      {s.kind === "take" && <Take stage={stage} />}
     </div>
     {open && s.pattern === "cloud" && <CloudLabels stage={stage} />}
     {open && s.pattern === "taste" && <TasteLayer stage={stage} />}
@@ -252,6 +255,58 @@ function Line({ value, onKeep, className, label, kept }: { value: string; onKeep
     t.style.height = `${t.scrollHeight}px`;
   }, [text]);
   return <textarea ref={el} rows={1} {...props} onChange={(e) => setText(e.target.value)} />;
+}
+
+// Everything that can be taken away, one tap each.
+function Take({ stage }: { stage: Stage | null }) {
+  const s = useSession();
+  const st = useStore();
+  const [done, setDone] = useState("");
+  const [busy, setBusy] = useState("");
+  const o = s.selection.length === 1 ? st.object(s.selection[0]) : undefined;
+  if (!stage || o?.kind !== "direction") return null;
+  const dir = o.ref;
+  const run = async (key: string, fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(key);
+    try {
+      // Let the label change before the work takes the thread. Copying is
+      // instant and must stay inside the tap.
+      if (["piece", "all", "tile", "subject", "matter"].includes(key)) await new Promise((r) => setTimeout(r, 50));
+      await fn();
+      setDone(key);
+      setTimeout(() => setDone(""), 1500);
+      const v = store.current(dir)!;
+      store.signal("save", v.sources.map((q) => q.ref), { params: v.params });
+    } catch (err) {
+      console.error(err);
+      session.set({ status: err instanceof Error ? err.message : "Not saved" });
+    } finally {
+      setBusy("");
+    }
+  };
+  const copy = (kind: "css" | "tailwind" | "json" | "prompt") => run(kind, () => navigator.clipboard.writeText(textOf(dir, kind)));
+  const piece = PIECES.find((p) => p.key === s.piece) ?? PIECES[0];
+  const rows: [string, string, string, () => void][] = [
+    ["piece", piece.name, "PNG", () => run("piece", async () => give(await pieceFiles(stage, dir, [piece.key])))],
+    ["all", "All pieces", `${PIECES.length} PNG`, () => run("all", async () => give(await pieceFiles(stage, dir, PIECES.map((p) => p.key))))],
+    ["tile", "Artwork", "2048 px", () => run("tile", async () => give([await artFile(stage, dir, "tile")]))],
+    ["subject", "Cut-out", "No ground", () => run("subject", async () => give([await artFile(stage, dir, "subject")]))],
+    ["matter", "Material", "2048 px", () => run("matter", async () => give([await artFile(stage, dir, "matter")]))],
+    ["css", "CSS variables", "Copy", () => copy("css")],
+    ["tailwind", "Tailwind theme", "Copy", () => copy("tailwind")],
+    ["json", "Tokens", "Copy JSON", () => copy("json")],
+    ["prompt", "Prompt", "Copy", () => copy("prompt")],
+  ];
+  return (
+    <div className="take">
+      {rows.map(([key, name, note, fn]) => (
+        <button key={key} onClick={fn} data-busy={busy === key || undefined}>
+          {name}<span>{done === key ? "Done" : busy === key ? "Making" : note}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function Tables({ stage }: { stage: Stage | null }) {

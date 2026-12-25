@@ -4,19 +4,24 @@
 //   src/data/space.json (image vectors) + this word list
 //     → src/data/lexicon.json   text vectors, and per-word mean and spread over the board
 //     → public/atlas.webp       one 128 px cell per image, for instant drawing on a phone
+//     → public/subjects.webp    where the subject is in each cell, from DINOv3
 //
 // Run: npm run lexicon  (npm run precompute runs it too)
 
 import fs from "fs";
 import path from "path";
 import sharp from "sharp";
+import { AutoModel, Tensor } from "@huggingface/transformers";
+import { SUBJECT_GRID, SUBJECT_INPUT, refineMask, subjectInput, subjectMask } from "../src/lib/subject";
 import { decodeHalf, dot, encodeHalf, normalize } from "../src/lib/vectors";
-import { embedTerms } from "./text-vectors";
+import { DINO_MODEL } from "../src/model";
+import { embedTerms, loadCache, saveCache } from "./text-vectors";
 
 const ROOT = process.cwd();
 const SPACE = path.join(ROOT, "src", "data", "space.json");
 const OUT = path.join(ROOT, "src", "data", "lexicon.json");
 const ATLAS = path.join(ROOT, "public", "atlas.webp");
+const SUBJECTS = path.join(ROOT, "public", "subjects.webp");
 const CELL = 128;
 const COLS = 16;
 
@@ -108,7 +113,7 @@ const FACETS: Record<string, Entry[]> = {
 };
 
 // Directions in text space. "expression" and "abstraction" drive two sliders;
-// the six below are the version directions. A slider moves words toward the
+// the twelve below are the version directions. A slider moves words toward the
 // text it is named after, so its effect comes from the model, not from a table.
 const DIRECTIONS: Record<string, [string[], string[]]> = {
   expression: [["expressive bold exaggerated artwork", "loud maximalist design"], ["restrained subtle design", "quiet understated minimal design"]],
@@ -119,6 +124,12 @@ const DIRECTIONS: Record<string, [string[], string[]]> = {
   geometric: [["geometric", "precise shapes and grids"], []],
   futuristic: [["futuristic", "advanced science fiction technology"], []],
   playful: [["playful", "fun toy-like colourful design"], []],
+  soft: [["soft and pastel", "gentle blurred glowing light"], []],
+  raw: [["raw and rough", "gritty photocopied punk zine"], []],
+  retro: [["retro", "vintage halftone print from the 1970s"], []],
+  dark: [["dark", "moody black scene with one light"], []],
+  pattern: [["repeating pattern", "ornamental textile pattern"], []],
+  luxe: [["luxurious", "polished gold and dark precious materials"], []],
 };
 
 // Opposites used to notice contradictions in what someone keeps.
@@ -165,6 +176,51 @@ async function atlas(thumbs: string[]) {
   console.log(`Wrote ${ATLAS} (${(fs.statSync(ATLAS).size / 1e3).toFixed(0)} KB)`);
 }
 
+// Patch masks are cached, because the vision model takes about two seconds an
+// image.
+async function patchMasks(thumbs: string[]): Promise<Float32Array[]> {
+  const cache = loadCache("subjects");
+  const key = (t: string) => `${DINO_MODEL}|${SUBJECT_INPUT}|${t}`;
+  const missing = thumbs.filter((t) => !cache[key(t)]);
+  if (missing.length > 0) {
+    console.log(`Finding the subject of ${missing.length} images…`);
+    const model = await AutoModel.from_pretrained(DINO_MODEL, { dtype: "q4" });
+    const N = SUBJECT_INPUT;
+    for (const [k, t] of missing.entries()) {
+      const px = await sharp(path.join(ROOT, "public", t)).flatten({ background: "#ffffff" }).removeAlpha().resize(N, N, { fit: "fill" }).raw().toBuffer();
+      const out = await model({ pixel_values: new Tensor("float32", subjectInput(px, 3), [1, 3, N, N]) });
+      const h = out.last_hidden_state;
+      cache[key(t)] = encodeHalf(subjectMask(h.data as Float32Array, h.dims[2]));
+      if ((k + 1) % 25 === 0 || k === missing.length - 1) {
+        console.log(`  ${k + 1}/${missing.length}`);
+        saveCache("subjects", cache);
+      }
+    }
+  }
+  return thumbs.map((t) => decodeHalf(cache[key(t)]));
+}
+
+async function subjects(thumbs: string[]) {
+  const patches = await patchMasks(thumbs);
+  const rows = Math.ceil(thumbs.length / COLS);
+  const cells = await Promise.all(
+    thumbs.map(async (t, i) => {
+      const px = await sharp(path.join(ROOT, "public", t)).flatten({ background: "#ffffff" }).resize(CELL, CELL, { fit: "fill" }).ensureAlpha().raw().toBuffer();
+      const mask = Buffer.from(refineMask(px, CELL, patches[i].length === SUBJECT_GRID ** 2 ? patches[i] : null));
+      return {
+        input: await sharp(mask, { raw: { width: CELL, height: CELL, channels: 1 } }).png().toBuffer(),
+        left: (i % COLS) * CELL,
+        top: Math.floor(i / COLS) * CELL,
+      };
+    })
+  );
+  await sharp({ create: { width: COLS * CELL, height: rows * CELL, channels: 3, background: "#000000" } })
+    .composite(cells)
+    .webp({ quality: 60 })
+    .toFile(SUBJECTS);
+  console.log(`Wrote ${SUBJECTS} (${(fs.statSync(SUBJECTS).size / 1e3).toFixed(0)} KB)`);
+}
+
 export async function buildLexicon() {
   const space = JSON.parse(fs.readFileSync(SPACE, "utf8"));
   const images: Float32Array[] = space.items.map((it: { siglip: string }) => {
@@ -206,7 +262,9 @@ export async function buildLexicon() {
 
   fs.writeFileSync(OUT, JSON.stringify({ terms, pull, axes }));
   console.log(`Wrote ${OUT}: ${terms.length} words (${(fs.statSync(OUT).size / 1e3).toFixed(0)} KB)`);
-  await atlas(space.items.map((it: { thumb: string }) => it.thumb));
+  const thumbs: string[] = space.items.map((it: { thumb: string }) => it.thumb);
+  await atlas(thumbs);
+  await subjects(thumbs);
 }
 
 if (process.argv[1]?.endsWith("lexicon.ts")) {

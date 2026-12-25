@@ -11,6 +11,10 @@
 //   Interpretation  replaces the sources' own words with those of images one
 //                   step further out on the board, and leans toward abstraction.
 //
+// Each source also has something to give. The words for material come mostly
+// from the source that gives the material, the words for form, type and layout
+// from the one that gives the form, and so on.
+//
 // When a writing model is configured (src/app/api/llm), its text is laid over
 // this reading. The person's own edits are laid over both.
 
@@ -18,7 +22,7 @@ import { dot, normalize } from "@/lib/vectors";
 import { chroma, colourName, hex, labDistance, type Lab, type Swatch } from "./colour";
 import { PULL, sameSense, TERMS } from "./lexicon";
 import type { SpaceItem } from "./space";
-import { clamp, FACETS, lerp, VARIANTS, type Facet, type Params, type Treatment, type Version, type Words } from "./types";
+import { clamp, FACETS, lerp, mainMix, ROLES, VARIANTS, type Facet, type Mix, type MixKey, type Params, type Role, type Treatment, type Version, type Words } from "./types";
 
 export interface Material {
   ref: string;
@@ -37,6 +41,35 @@ export interface Reading {
   palette: Swatch[];
   z: Float32Array;
   target: Float32Array | null; // where the direction is in the visual space
+  how?: How;
+}
+
+// Each way to mix, as a person would say it and as an instruction.
+export const MIX_WORDS: Record<MixKey, { name: string; line: (form: string, matter: string) => string; do: string }> = {
+  press: { name: "Press", line: (f, m) => `${f} pressed into ${m}`, do: "Press the form into the material as real relief, lit from one side." },
+  wear: { name: "Wear", line: (f, m) => `${f} made of ${m}`, do: "Make the subject out of the material, standing alone on a plain ground." },
+  window: { name: "Window", line: (f, m) => `${f} cut open onto ${m}`, do: "Cut the silhouette out of a flat sheet and show the second picture through it." },
+  ink: { name: "Ink", line: (f, m) => `${f} printed on ${m}`, do: "Print the form in one ink on the material, so its grain breaks the ink." },
+  glass: { name: "Glass", line: (f, m) => `${f} seen through ${m}`, do: "Show the form through the material as if it were glass, bent by its surface." },
+  weave: { name: "Weave", line: (f, m) => `${f} woven with ${m}`, do: "Keep the large shapes of the form and give every surface the fine detail of the material." },
+  mosaic: { name: "Mosaic", line: (f, m) => `${f} built from pieces of ${m}`, do: "Build the form from small pieces of the material." },
+  tint: { name: "Tint", line: (f, m) => `${f} in the colours of ${m}`, do: "Keep the form as it is and recolour it with the palette, dark to light." },
+  split: { name: "Split", line: (f, m) => `${f} beside ${m}`, do: "Put the two side by side with one clear border." },
+};
+
+export interface How {
+  roles: Record<Role, string>;
+  mix: Mix;
+}
+
+const FACET_ROLE: Partial<Record<Facet, Role>> = { material: "matter", form: "form", type: "form", composition: "form", medium: "form", light: "light" };
+const ROLE_PULL = 0.78;
+
+// Source weights for one facet, moved toward the source with that role.
+function facetWeights(sources: Material[], w: number[], how: How | undefined, facet: Facet): number[] {
+  const role = FACET_ROLE[facet];
+  if (!how || !role) return w;
+  return w.map((x, k) => lerp(x, sources[k].ref === how.roles[role] ? 1 : 0, ROLE_PULL));
 }
 
 const PER_FACET: Record<Facet, number> = { material: 2, form: 2, type: 1, composition: 1, light: 1, mood: 2, lineage: 1, medium: 1 };
@@ -61,9 +94,11 @@ export function scoreWords(
   weights: number[],
   params: Params,
   treat: Treatment,
-  around: Float32Array | null
+  around: Float32Array | null,
+  how?: How
 ): Float32Array {
-  const w = normalizeWeights(weights);
+  const even = normalizeWeights(weights);
+  const tilted = Object.fromEntries(FACETS.map((f) => [f, facetWeights(sources, even, how, f)])) as Record<Facet, number[]>;
   const beta = lerp(1.6, -1.6, params.cohesion);
   const split = (params.contrast - 0.5) * 1.1;
   const push = (params.expression - 0.5) * 1.5;
@@ -74,6 +109,7 @@ export function scoreWords(
   const out = new Float32Array(TERMS.length);
   const values = new Array(sources.length);
   for (let t = 0; t < out.length; t++) {
+    const w = tilted[TERMS[t].facet];
     let hi = -Infinity;
     let lo = Infinity;
     for (let k = 0; k < sources.length; k++) {
@@ -123,8 +159,9 @@ export function ringWords(target: Float32Array | null, items: SpaceItem[], words
   return out;
 }
 
-export function mixPalette(sources: Material[], weights: number[], params: Params, treat: Treatment = {}): Swatch[] {
-  const w = normalizeWeights(weights);
+export function mixPalette(sources: Material[], weights: number[], params: Params, treat: Treatment = {}, colour?: string): Swatch[] {
+  // The source that gives the colour leads, more so when things are unified.
+  const w = normalizeWeights(weights).map((x, k) => (colour ? lerp(x, sources[k].ref === colour ? 1 : 0, 0.3 + 0.45 * params.cohesion) : x));
   const all: Swatch[] = sources.flatMap((s, k) => s.swatches.map((sw) => ({ lab: sw.lab, share: sw.share * w[k] })));
   if (all.length === 0) return [];
   const mean: Lab = [0, 0, 0];
@@ -132,9 +169,11 @@ export function mixPalette(sources: Material[], weights: number[], params: Param
   for (const s of all) for (let d = 0; d < 3; d++) mean[d] += (s.lab[d] * s.share) / total;
   const pull = params.cohesion * 0.42;
   const light = lerp(0.7, 1.35, params.contrast);
-  const sat = lerp(0.55, 1.4, params.expression) * (1 - 0.5 * (treat.minimal ?? 0)) * (1 + 0.25 * (treat.playful ?? 0));
+  const T = (k: keyof Treatment) => treat[k] ?? 0;
+  const sat = lerp(0.55, 1.4, params.expression) * (1 - 0.5 * T("minimal")) * (1 + 0.25 * T("playful")) * (1 - 0.3 * T("soft")) * (1 - 0.6 * T("raw"));
+  const lift = 0.12 * T("soft") - 0.22 * T("dark") - 0.16 * T("luxe");
   const moved = all.map(({ lab, share }) => {
-    const L = clamp(mean[0] + (lerp(lab[0], mean[0], pull * 0.4) - mean[0]) * light, 0.04, 0.985);
+    const L = clamp(mean[0] + lift + (lerp(lab[0], mean[0], pull * 0.4) - mean[0]) * light, 0.04, 0.985);
     const a = lerp(lab[1], mean[1], pull) * sat;
     const b = lerp(lab[2], mean[2], pull) * sat;
     // A small vivid area matters more to the eye than its size.
@@ -179,9 +218,12 @@ function pickFacets(z: Float32Array, own: Float32Array): Record<Facet, number[]>
 const stem = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 4);
 
 // Two words: a quality, then a thing. At least one of them should be true of the
-// sources themselves (`own`). With high contrast the two words come from
-// different sources.
-function makeName(z: Float32Array, own: Float32Array, sources: Material[], params: Params): string {
+// sources themselves (`own`). The quality leans to the source that gives the
+// material, the thing to the one that gives the form.
+function makeName(z: Float32Array, own: Float32Array, sources: Material[], params: Params, how?: How): string {
+  const giver = (r: Role) => sources.findIndex((x) => x.ref === how?.roles[r]);
+  const matter = giver("matter");
+  const form = giver("form");
   const lean = (t: number, k: number) => {
     let other = 0;
     for (let j = 0; j < sources.length; j++) if (j !== k) other += sources[j].z[t] / (sources.length - 1);
@@ -204,7 +246,8 @@ function makeName(z: Float32Array, own: Float32Array, sources: Material[], param
       let s = z[m] + z[n] + (1.3 - 0.8 * params.interpretation) * Math.max(own[m], own[n]);
       if (cross) {
         let c = -1;
-        for (let a = 0; a < sources.length; a++) for (let b = 0; b < sources.length; b++) if (a !== b) c = Math.max(c, lean(m, a) + lean(n, b));
+        if (matter >= 0 && form >= 0 && matter !== form) c = 1.3 * (lean(m, matter) + lean(n, form));
+        else for (let a = 0; a < sources.length; a++) for (let b = 0; b < sources.length; b++) if (a !== b) c = Math.max(c, lean(m, a) + lean(n, b));
         s += cross * c;
       }
       if (s > bs) {
@@ -245,14 +288,15 @@ export function synthesize(
   weights: number[],
   params: Params,
   treat: Treatment,
-  around: Float32Array | null
+  around: Float32Array | null,
+  how?: How
 ): Reading {
-  const z = scoreWords(sources, weights, params, treat, around);
-  const own = scoreWords(sources, weights, { ...params, expression: 0.5, interpretation: 0 }, {}, null);
+  const z = scoreWords(sources, weights, params, treat, around, how);
+  const own = scoreWords(sources, weights, { ...params, expression: 0.5, interpretation: 0 }, {}, null, how);
   const picked = pickFacets(z, own);
   const facets = {} as Record<Facet, string[]>;
   for (const f of FACETS) facets[f] = picked[f].map((i) => TERMS[i].label);
-  const palette = mixPalette(sources, weights, params, treat);
+  const palette = mixPalette(sources, weights, params, treat, how?.roles.colour);
 
   const traits = FACETS.filter((f) => f !== "medium" && f !== "type")
     .map((f) => picked[f][0])
@@ -273,10 +317,17 @@ export function synthesize(
 
   const colours = palette.slice().sort((a, b) => b.share * (1 + 8 * chroma(b.lab)) - a.share * (1 + 8 * chroma(a.lab)));
   const names = [...new Set(colours.map((c) => colourName(c.lab)))].slice(0, 2);
-  const description = `${cap(facets.material[0])} and ${facets.form[0]} in ${names.join(" and ")}.`;
+  // One sentence that says what was done with the two main sources.
+  const one = (ref: string, facet: Facet) => {
+    const src = sources.find((x) => x.ref === ref);
+    if (!src) return facets[facet][0];
+    return TERMS[TERMS.map((_, i) => i).filter((i) => TERMS[i].facet === facet).reduce((a, b) => (src.z[b] > src.z[a] ? b : a))].label;
+  };
+  const said = how && sources.length > 1 ? MIX_WORDS[mainMix(how.mix)].line(one(how.roles.form, "form"), one(how.roles.matter, "material")) : `${facets.material[0]} and ${facets.form[0]}`;
+  const description = `${cap(said)}, in ${names.join(" and ")}.`;
 
   return {
-    name: makeName(z, own, sources, params),
+    name: makeName(z, own, sources, params, how),
     description,
     traits,
     facets,
@@ -285,6 +336,7 @@ export function synthesize(
     palette,
     z,
     target: targetVector(sources, weights),
+    how,
   };
 }
 
@@ -320,6 +372,9 @@ export function treatmentWords(params: Params, treat: Treatment, several: boolea
     out.push(scale(params.cohesion, ["references kept apart", "references side by side", "partly merged", "merged", "one unified language"]));
     out.push(scale(params.contrast, ["low contrast between them", "gentle contrast", "clear contrast", "strong contrast", "hard opposition"]));
   }
+  if (several) out.push(scale(params.depth, ["flat", "shallow relief", "clear relief", "deep relief", "sculpted relief"]));
+  if (several) out.push(scale(params.scale, ["very fine material grain", "fine material grain", "natural material scale", "enlarged material", "macro material"]));
+  out.push(`light from the ${scale(params.light, ["left", "upper left", "top", "upper right", "right"])}`);
   for (const v of VARIANTS) if ((treat[v] ?? 0) > 0.2) out.push(`${treat[v]! > 0.65 ? "clearly" : "slightly"} ${v}`);
   return out.join(", ");
 }
@@ -332,6 +387,15 @@ export const facetTitle = (f: Facet) => TITLES[f];
 export function promptOf(reading: Reading, version: Version): string {
   const s = sheetOf(reading, version);
   const lines = [`${s.name}`, s.description, ""];
+  if (reading.how && version.sources.length > 1) {
+    // References by number, in the order they are sent or attached.
+    const at = (ref: string) => version.sources.findIndex((x) => x.ref === ref) + 1;
+    const gives = new Map<number, Role[]>();
+    for (const r of ROLES) gives.set(at(reading.how.roles[r]), [...(gives.get(at(reading.how.roles[r])) ?? []), r]);
+    const plain: Record<Role, string> = { form: "form", matter: "material", colour: "colour", light: "light" };
+    lines.push(`References: ${[...gives].sort((a, b) => a[0] - b[0]).map(([n, r]) => `${r.map((x) => plain[x]).join(" and ")} from ${n}`).join(", ")}`);
+    lines.push(`Combine: ${MIX_WORDS[mainMix(reading.how.mix)].do}`);
+  }
   for (const f of FACETS) if (s.facets[f].trim()) lines.push(`${TITLES[f]}: ${s.facets[f]}`);
   lines.push(`Palette: ${reading.palette.map((p) => `${hex(p.lab)} ${colourName(p.lab)}`).join(", ")}`);
   if (reading.tension && version.params.contrast > 0.35) lines.push(`Tension: ${reading.tension[0]} against ${reading.tension[1]}`);

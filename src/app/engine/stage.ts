@@ -167,6 +167,7 @@ export class Stage {
   private marks = new Map<string, HTMLElement>();
   private markSize = new Map<string, number>();
   private tableId = "";
+  private known = 0; // images seen so far
   private wasOpen = false;
   private countAtOpen = 0;
   private unsub: (() => void)[] = [];
@@ -181,6 +182,7 @@ export class Stage {
     });
     this.specimens = new Specimens(gl, store.lib, this.tex, () => store.doc);
     this.setup();
+    store.lib.onSubject = (id) => this.tex.again(id);
     this.tex.load().catch((err) => {
       console.error(err);
       session.set({ status: "Images did not load" });
@@ -217,6 +219,12 @@ export class Stage {
     });
     this.resize();
     this.wake();
+    const warm = () => {
+      if (this.dead) return;
+      const idle = this.tex.ready && !this.press && !this.raf;
+      if (!(idle && this.specimens.warm())) setTimeout(warm, 160);
+    };
+    setTimeout(warm, 400);
   }
 
   private setup() {
@@ -400,6 +408,10 @@ export class Stage {
   }
 
   private sync() {
+    if (store.lib.items.length !== this.known) {
+      this.known = store.lib.items.length;
+      this.tex.adopt();
+    }
     const s = session.state;
     const table = store.table;
     const want = new Set<string>();
@@ -436,9 +448,9 @@ export class Stage {
       const chosen = s.selection.includes(o.id);
       n.z = i * 10 + (chosen ? 4000 : 0);
       n.live = isDir;
-      n.ring.to = chosen && !s.dragging && s.focus !== o.id ? 1 : 0;
-      const apart = (s.focus && s.focus !== o.id) || (s.buds && s.buds !== o.id);
-      n.dim.to = apart ? 0.86 : 0;
+      n.ring.to = chosen && !s.dragging && s.focus !== o.id && !s.use ? 1 : 0;
+      const apart = !!s.use || (s.focus && s.focus !== o.id) || (s.buds && s.buds !== o.id);
+      n.dim.to = s.use ? 1 : apart ? 0.86 : 0;
       const budding = s.buds === o.id;
       if (!n.held) goals.set(n, budding ? { x: o.x, y: o.y, w: o.w * BUD.tile, rot: 0 } : o);
       if (!isDir) return;
@@ -448,7 +460,7 @@ export class Stage {
 
       // The sources stay attached to their direction. Selected: spread out,
       // sized by influence. Otherwise: tucked under the edge.
-      const open = single === o.id && !budding;
+      const open = single === o.id && !budding && !s.use;
       const cx = n.held ? n.x.x : o.x;
       const cy = n.held ? n.y.x : o.y;
       v!.sources.forEach((src, k) => {
@@ -538,7 +550,7 @@ export class Stage {
       n.y.to = g.y;
       n.w.to = g.w;
       n.rot.to = g.rot;
-      n.alpha.to = 1;
+      n.alpha.to = s.use ? 0 : 1; // the pieces take the place of the table
     }
     for (const n of this.nodes.values()) {
       if (want.has(n.key) || n.going) continue;
@@ -578,7 +590,7 @@ export class Stage {
     if (s.kind !== "tray") return;
     const lib = store.lib;
     const tasteRev = s.pattern === "taste" ? store.log.length : 0;
-    const key = [s.pattern, s.near, s.query?.text, lib.items.length, lib.unread.size, this.W, this.H, s.pattern === "saved" ? store.doc.saved.join() : "", tasteRev, this.tex.ready].join("|");
+    const key = [s.pattern, s.near, s.query?.text, lib.items.length, lib.unread.size, this.W, this.H, s.pattern === "saved" ? store.doc.saved.join() : "", tasteRev, s.pattern === "colour" ? lib.colourRev : 0, this.tex.ready].join("|");
     if (key === this.patternKey) return;
     const firstTime = this.patternKey === "" && this.pool.size === 0;
     const sameKind = this.patternKey.split("|")[0] === s.pattern;
@@ -731,7 +743,7 @@ export class Stage {
   }
 
   private refitJump() {
-    const to = session.state.kind === "detail" ? this.fitting(this.bounds(session.state.selection), this.safeTop + 58, this.H - this.detent("half") - 14)
+    const to = session.state.kind === "detail" || session.state.kind === "take" ? this.fitting(this.bounds(session.state.selection), this.safeTop + 58, this.H - this.detent("half") - 14)
       : this.fitting(this.bounds(), this.safeTop + 58, this.H - this.detent("half") - 14);
     this.aimCamera(this.camB, to, true);
   }
@@ -1154,6 +1166,7 @@ export class Stage {
 
   private tapEmpty() {
     const s = session.state;
+    if (s.use) return;
     if (s.focus) return session.set({ focus: null });
     if (s.buds) return session.set({ buds: null });
     if (s.sheet !== "closed") return session.set({ sheet: "closed" });
@@ -1191,6 +1204,7 @@ export class Stage {
   focus(id: string) {
     const o = store.object(id);
     if (!o) return;
+    if (!session.state.focus) this.before = { x: this.camA.x.to, y: this.camA.y.to, z: Math.exp(this.camA.z.to) };
     session.set({ focus: id, selection: [id], buds: null, sheet: "closed" });
     store.signal("look", [store.refOf(o)]);
     requestAnimationFrame(() => {
@@ -1200,6 +1214,8 @@ export class Stage {
       this.wake();
     });
   }
+
+  private before: { x: number; y: number; z: number } | null = null; // the view to go back to
 
   private endLasso(path: { x: number; y: number }[]) {
     const inside = (x: number, y: number) => {
@@ -1357,7 +1373,7 @@ export class Stage {
     if (!id) return;
     const node = this.make(id, "object", id, store.current(store.object(id)!.ref)!.id, x, y, 24);
     this.nodes.set(id, node);
-    session.set({ selection: [id], dial: "blend", buds: null, focus: null, sheet: "closed" });
+    session.set({ selection: [id], dial: "mix", buds: null, focus: null, sheet: "closed" });
     requestAnimationFrame(() => this.reveal([id]));
     buzz(18);
     this.onCombine?.(id);
@@ -1412,7 +1428,8 @@ export class Stage {
       this.sync();
       this.syncTray();
       busy = this.advance(dt) || busy;
-      busy = this.specimens.step(dt) || busy;
+      // The table is out of sight behind the pieces; its tiles catch up after.
+      if (!session.state.use) busy = this.specimens.step(dt) || busy;
       busy = this.tex.step(dt) || busy;
       this.draw();
       this.place();
@@ -1644,6 +1661,11 @@ export class Stage {
         else this.refit();
       } else if (s.kind === "tray" && store.table.objects.length !== this.countAtOpen && !this.press) this.frameAll();
     }
+    // A closed picture goes back to its place, and so does the view.
+    if (!s.focus && this.before) {
+      if (this.press?.kind !== "pinch") this.aimCamera(this.camA, this.before);
+      this.before = null;
+    }
     const camFeel = this.coasting ? { stiffness: 26, damping: 1 } : feel(M.camera);
     for (const cam of [this.camA, this.camB]) {
       go(cam.x, camFeel, 0.05);
@@ -1733,7 +1755,7 @@ export class Stage {
     gl.uniform2f(this.ground.u("uRes"), this.canvas.width, this.canvas.height);
     gl.uniform3f(this.ground.u("uCam"), c.x, c.y, c.z * d);
     gl.uniform3f(this.ground.u("uBg"), ...this.tint);
-    gl.uniform1f(this.ground.u("uPebbles"), tune.table.pebbles * smoothstep(0.24, 0.6, c.z));
+    gl.uniform1f(this.ground.u("uPebbles"), s.use ? 0 : tune.table.pebbles * smoothstep(0.24, 0.6, c.z));
     gl.disable(gl.BLEND);
     gl.bindVertexArray(this.full);
     // Nothing to paint under the sheet.

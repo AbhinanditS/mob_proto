@@ -29,7 +29,7 @@ const waiting = new Map<string, Version>();
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-const snapKey = (v: Version) => `${v.id}|${JSON.stringify([v.params, v.sources])}`;
+const snapKey = (v: Version) => `${v.id}|${JSON.stringify([v.params, v.sources, v.mix, v.roles])}`;
 
 function work(stage: Stage) {
   timer = null;
@@ -38,7 +38,7 @@ function work(stage: Stage) {
   waiting.delete(next[0]);
   snaps.set(next[0], stage.specimens.snapshot(next[1]));
   for (const fn of listeners) fn();
-  if (waiting.size) timer = setTimeout(() => work(stage), 30);
+  if (waiting.size) timer = setTimeout(() => work(stage), 8);
 }
 
 export function useSnap(stage: Stage | null, v: Version | undefined): string | undefined {
@@ -49,7 +49,7 @@ export function useSnap(stage: Stage | null, v: Version | undefined): string | u
     const fn = () => snaps.has(key) && bump((n) => n + 1);
     listeners.add(fn);
     waiting.set(key, v);
-    timer ??= setTimeout(() => work(stage), 120);
+    timer ??= setTimeout(() => work(stage), 60);
     return () => {
       listeners.delete(fn);
       waiting.delete(key);

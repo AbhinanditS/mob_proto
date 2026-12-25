@@ -58,6 +58,7 @@ const OBSERVE_SCHEMA = {
 
 const WRITE_RULES = `You turn visual references into one creative direction that a designer can use.
 You get the source images in order, each with its share of influence, the style words an image model measured, and slider settings chosen by the person.
+"how" says what each image gives (form, material, colour or light, by number) and how they are joined. Keep to it: name the form from the image that gives the form, and the material from the one that gives the material. The result is one thing, not two things side by side.
 Combining opposites is intentional: do not soften it or comment on it. Follow the shares, the sliders and the version leaning closely.
 Describe only what can be seen or made: material, form, type, composition, light. Do not praise. Do not use words like "seamless", "vibrant" or "timeless".`;
 const OBSERVE_RULES = `You help someone notice patterns in the images they keep. You get measured style words with strengths from -1 to 1, and pairs of opposites they keep equally.
@@ -113,7 +114,7 @@ export async function POST(req: Request) {
       content.push({
         type: "input_text",
         text: JSON.stringify({
-          sources, measured: list(body.measured, 24, 60), palette: list(body.palette, 6, 40), sliders: text(body.sliders, 400), tension: list(body.tension, 2, 60), keep: body.keep && typeof body.keep === "object" ? JSON.parse(text(JSON.stringify(body.keep), 1500) || "{}") : {},
+          sources, measured: list(body.measured, 24, 60), palette: list(body.palette, 6, 40), sliders: text(body.sliders, 400), how: text(body.how, 400), tension: list(body.tension, 2, 60), keep: body.keep && typeof body.keep === "object" ? JSON.parse(text(JSON.stringify(body.keep), 1500) || "{}") : {},
         }),
       });
       return Response.json(await structured(WRITE_RULES, content, "direction", DIRECTION_SCHEMA, req.signal));

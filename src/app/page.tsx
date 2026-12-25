@@ -14,6 +14,8 @@ import { useAbilities, useSession, useStore } from "./ui/hooks";
 import { Icon } from "./ui/icons";
 import { MorphText, SPRING } from "./ui/Morph";
 import { Sheet } from "./ui/Sheet";
+import { PIECES, render } from "./apply/pieces";
+import { kitFor, Uses } from "./ui/Uses";
 
 const Tune = dynamic(() => import("./Tune"), { ssr: false });
 
@@ -82,7 +84,7 @@ export default function Home() {
       made.safeTop = parseFloat(css.paddingTop) || 0;
       made.safeBottom = parseFloat(css.paddingBottom) || 0;
       setStage(made);
-      if (process.env.NODE_ENV !== "production" || location.search.includes("debug")) Object.assign(window, { river: { stage: made, store, session } });
+      if (process.env.NODE_ENV !== "production" || location.search.includes("debug")) Object.assign(window, { river: { stage: made, store, session, PIECES, render, kitFor } });
       // A first visit opens on the images; a return opens on the work.
       if (!store.restored) session.set({ sheet: "half", kind: "tray", pattern: "spiral" });
       else made.frameAll(true);
@@ -168,13 +170,14 @@ export default function Home() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, [role=slider]")) return;
-      const { selection, focus, buds, sheet } = session.state;
+      const { selection, focus, buds, sheet, use } = session.state;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) store.redo();
         else store.undo();
       } else if (e.key === "Escape") {
         if (focus) session.set({ focus: null });
+        else if (use) session.set(sheet === "closed" ? { use: null } : { sheet: "closed" });
         else if (buds) session.set({ buds: null });
         else if (sheet !== "closed") session.set({ sheet: "closed" });
         else session.select([]);
@@ -212,6 +215,7 @@ export default function Home() {
     const keep = s.selection.filter((id) => ids.has(id));
     if (keep.length !== s.selection.length) session.set({ selection: keep, buds: keep.length === 1 ? s.buds : null });
     if (s.focus && !ids.has(s.focus)) session.set({ focus: null });
+    if (s.use && !ids.has(s.use)) session.set({ use: null });
   });
 
   useEffect(() => {
@@ -220,8 +224,9 @@ export default function Home() {
     return () => clearTimeout(t);
   }, [s.status]);
 
+  const using = s.use ? st.table.objects.find((o) => o.id === s.use && o.kind === "direction") : undefined;
   const directions = st.table.objects.filter((o) => o.kind === "direction");
-  const deep = !!s.focus;
+  const deep = !!s.focus || !!s.use;
   const act = (fn: () => void) => {
     setMenu(false);
     fn();
@@ -261,6 +266,7 @@ export default function Home() {
         <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" /><circle className="run" cx="22" cy="22" r="19" pathLength={1} /></svg>
       </div>
 
+      {stage && using && <Uses key={using.id} stage={stage} objectId={using.id} dir={using.ref} />}
       <Sheet stage={stage} />
 
       <header className="top" ref={inset}>
@@ -268,7 +274,7 @@ export default function Home() {
           <motion.button
             key={deep ? "close" : "tables"} className="round float" aria-label={deep ? "Close" : "Tables"}
             initial={{ opacity: 0, scale: 0.7, rotate: deep ? -45 : 0 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} exit={{ opacity: 0, scale: 0.7 }} transition={SPRING}
-            onClick={() => (deep ? session.set({ focus: null }) : session.set({ kind: "tables", sheet: s.sheet !== "closed" && s.kind === "tables" ? "closed" : "half", selection: [], buds: null }))}
+            onClick={() => (deep ? session.set({ focus: null, use: null, sheet: "closed" }) : session.set({ kind: "tables", sheet: s.sheet !== "closed" && s.kind === "tables" ? "closed" : "half", selection: [], buds: null }))}
           >
             {deep ? <Icon.close /> : <Icon.tables />}
           </motion.button>

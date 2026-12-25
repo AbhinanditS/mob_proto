@@ -5,11 +5,13 @@
 import { dot } from "@/lib/vectors";
 import { readColours, type ColourRead } from "./colour";
 import { readAxes, readWords, TERMS } from "./lexicon";
+import { PLAIN_LOOK, readLook, type Look } from "./look";
 import { fusedVector, loadSpace, placeUpload, type SpaceCluster, type SpaceItem } from "./space";
 import { ringWords, synthesize, targetVector, type Material, type Reading } from "./synth";
-import { isVersion, type Doc, type Version } from "./types";
+import { suggest, type Suggestion } from "./suggest";
+import { isVersion, ROLES, type Doc, type Role, type Version } from "./types";
 
-export const ATLAS = { url: "/atlas.webp", cell: 128, cols: 16 };
+export const ATLAS = { url: "/atlas.webp", subjects: "/subjects.webp", cell: 128, cols: 16 };
 
 const space = loadSpace();
 
@@ -21,10 +23,14 @@ export class Library {
   private words = new Map<string, Float32Array>();
   private axes = new Map<string, number[]>();
   private colours = new Map<string, ColourRead>();
+  private looks = new Map<string, Look>();
   private readings = new Map<string, Reading>();
+  colourRev = 0; // changes when any image gets its colours
   private pairSample: Float32Array | null = null;
   private listeners = new Set<() => void>();
   unread = new Set<string>(); // uploads the vision models have not finished
+  subjects = new Map<string, Float32Array>(); // patch masks of images that were added
+  onSubject: ((id: string) => void) | null = null; // the stage makes the cell again
 
   onChange(fn: () => void) {
     this.listeners.add(fn);
@@ -43,8 +49,16 @@ export class Library {
     this.colours.set(id, readColours(rgba));
   }
   coloursReady() {
+    this.colourRev++;
     this.emit();
   }
+  // `rgba` is the 128 px rendition with the subject mask as alpha.
+  setLook(ref: string, rgba: ArrayLike<number>, aspect: number) {
+    this.looks.set(ref, readLook(rgba, aspect));
+  }
+  // Versions are looked at when they are first drawn (see specimen.ts).
+  lookOf = (ref: string): Look => this.looks.get(ref) ?? PLAIN_LOOK;
+  hasLook = (ref: string) => this.looks.has(ref);
   coloursOf(id: string): ColourRead | undefined {
     return this.colours.get(id);
   }
@@ -79,9 +93,10 @@ export class Library {
     this.emit();
   }
 
-  read(id: string, siglip: Float32Array, dino: Float32Array) {
+  read(id: string, siglip: Float32Array, dino: Float32Array, subject?: Float32Array) {
     const i = this.indexOf(id);
     if (i < 0) return;
+    if (subject) this.subjects.set(id, subject);
     const fused = fusedVector(siglip, dino);
     const board = this.items.slice(0, this.boardSize);
     const next = this.items.slice();
@@ -91,6 +106,7 @@ export class Library {
     this.words.delete(id);
     this.axes.delete(id);
     this.emit();
+    if (subject) this.onSubject?.(id);
   }
 
   // Similarity of a sample of image pairs, sorted. Turns a raw cosine into
@@ -144,15 +160,30 @@ export class Library {
     return { materials, weights };
   }
 
+  // Who gives what, and the ways to mix in order of fit.
+  suggest(doc: Doc, refs: string[]): Suggestion {
+    return suggest(refs.map((ref) => ({ ref, look: this.lookOf(ref), z: this.material(doc, ref)?.z ?? new Float32Array(TERMS.length), swatches: this.material(doc, ref)?.swatches ?? [] })));
+  }
+
+  // Every role of a version, filled in where the version leaves it open.
+  roles(doc: Doc, v: Version): Record<Role, string> {
+    const refs = v.sources.map((s) => s.ref);
+    const free = ROLES.some((r) => !v.roles[r] || !refs.includes(v.roles[r]!)) ? this.suggest(doc, refs).roles : null;
+    const out = {} as Record<Role, string>;
+    for (const r of ROLES) out[r] = v.roles[r] && refs.includes(v.roles[r]!) ? v.roles[r]! : free![r];
+    return out;
+  }
+
   reading(doc: Doc, v: Version): Reading {
-    const key = JSON.stringify([v.sources, v.params, v.treat]);
+    const roles = this.roles(doc, v);
+    const key = JSON.stringify([v.sources, v.params, v.treat, v.mix, roles]);
     const hit = this.readings.get(key);
     if (hit) return hit;
     const { materials, weights } = this.materials(doc, v);
     const board = this.items.slice(0, this.boardSize);
     const target = targetVector(materials, weights);
     const around = v.params.interpretation > 0.05 ? ringWords(target, board, this.wordsOf, new Set(this.images(doc, v.id))) : null;
-    const r = synthesize(materials, weights, v.params, v.treat, around);
+    const r = synthesize(materials, weights, v.params, v.treat, around, { roles, mix: v.mix });
     if (this.readings.size > 400) this.readings.clear();
     this.readings.set(key, r);
     return r;

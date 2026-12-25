@@ -7,19 +7,37 @@ export interface Program {
   u: (name: string) => WebGLUniformLocation | null;
 }
 
-export function program(gl: GL, vs: string, fs: string): Program {
-  const compile = (type: number, src: string) => {
+interface Building {
+  p: WebGLProgram;
+  shaders: WebGLShader[];
+}
+
+// Start compiling. Nothing here waits for the driver.
+export function begin(gl: GL, vs: string, fs: string): Building {
+  const p = gl.createProgram()!;
+  const shaders = ([[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const).map(([type, src]) => {
     const s = gl.createShader(type)!;
     gl.shaderSource(s, src);
     gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`Shader: ${gl.getShaderInfoLog(s)}`);
+    gl.attachShader(p, s);
     return s;
-  };
-  const p = gl.createProgram()!;
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  });
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`Program: ${gl.getProgramInfoLog(p)}`);
+  return { p, shaders };
+}
+
+// True when the program can be used without waiting. Browsers that cannot tell
+// answer true.
+export function built(gl: GL, b: Building): boolean {
+  const ext = gl.getExtension("KHR_parallel_shader_compile");
+  return ext ? !!gl.getProgramParameter(b.p, ext.COMPLETION_STATUS_KHR) : true;
+}
+
+export function program(gl: GL, vs: string, fs: string, from = begin(gl, vs, fs)): Program {
+  const { p, shaders } = from;
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) {
+    throw new Error(`Shader: ${shaders.map((s) => gl.getShaderInfoLog(s)).join(" ")} ${gl.getProgramInfoLog(p)}`);
+  }
   const cache = new Map<string, WebGLUniformLocation | null>();
   return {
     use: () => gl.useProgram(p),

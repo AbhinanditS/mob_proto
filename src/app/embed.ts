@@ -4,6 +4,7 @@
 
 import type { PreTrainedModel, PreTrainedTokenizer, Processor } from "@huggingface/transformers";
 import { DINO_MODEL, SIGLIP_MODEL, TEXT_MAX_LENGTH, TEXT_TEMPLATES, prepareText } from "@/model";
+import { SUBJECT_INPUT, subjectInput, subjectMask } from "@/lib/subject";
 import { normalize } from "@/lib/vectors";
 
 // Uploads are embedded from the same 768px rendition (on white) that the
@@ -84,8 +85,8 @@ export async function embedText(text: string): Promise<Float32Array> {
   return out;
 }
 
-export async function embedImage(source: Blob): Promise<{ siglip: Float32Array; dino: Float32Array }> {
-  const [{ RawImage }, models] = await Promise.all([transformers(), loadVisionModels()]);
+export async function embedImage(source: Blob): Promise<{ siglip: Float32Array; dino: Float32Array; subject: Float32Array }> {
+  const [{ RawImage, Tensor }, models] = await Promise.all([transformers(), loadVisionModels()]);
   const bitmap = await createImageBitmap(source);
   const scale = Math.min(1, EMBED_SIZE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
@@ -97,6 +98,14 @@ export async function embedImage(source: Blob): Promise<{ siglip: Float32Array; 
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const N = SUBJECT_INPUT;
+  const square = document.createElement("canvas");
+  square.width = square.height = N;
+  const sq = square.getContext("2d", { willReadFrequently: true })!;
+  sq.fillStyle = "#ffffff";
+  sq.fillRect(0, 0, N, N);
+  sq.imageSmoothingQuality = "high";
+  sq.drawImage(bitmap, 0, 0, N, N);
   bitmap.close();
   const image = RawImage.fromCanvas(canvas);
   const sigOut = await models.sigModel(await models.sigProcessor(image));
@@ -105,5 +114,9 @@ export async function embedImage(source: Blob): Promise<{ siglip: Float32Array; 
   const dino = Float32Array.from(dinoOut.pooler_output.data as Float32Array);
   normalize(siglip);
   normalize(dino);
-  return { siglip, dino };
+  // The same model again on a larger square: its patches show the subject.
+  const patches = await models.dinoModel({ pixel_values: new Tensor("float32", subjectInput(sq.getImageData(0, 0, N, N).data, 4), [1, 3, N, N]) });
+  const tokens = patches.last_hidden_state;
+  const subject = subjectMask(tokens.data as Float32Array, tokens.dims[2]);
+  return { siglip, dino, subject };
 }
