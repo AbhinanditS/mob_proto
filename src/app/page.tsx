@@ -14,6 +14,8 @@ import { useAbilities, useSession, useStore } from "./ui/hooks";
 import { Icon } from "./ui/icons";
 import { MorphText, SPRING } from "./ui/Morph";
 import { Sheet } from "./ui/Sheet";
+import { closeStudy, openStudy, StudyView, useStudies } from "./ui/Study";
+import { studies } from "./study";
 import { PIECES, render } from "./apply/pieces";
 import { kitFor, Uses } from "./ui/Uses";
 
@@ -68,12 +70,14 @@ export default function Home() {
   const s = useSession();
   const st = useStore();
   const can = useAbilities();
+  const list = useStudies();
 
   useEffect(() => {
     let made: Stage | null = null;
     let live = true;
     loadTune();
     store.load().then(() => {
+      void studies.load();
       if (!live || !canvas.current) return;
       try {
         made = new Stage(canvas.current);
@@ -84,13 +88,18 @@ export default function Home() {
       made.safeTop = parseFloat(css.paddingTop) || 0;
       made.safeBottom = parseFloat(css.paddingBottom) || 0;
       setStage(made);
-      if (process.env.NODE_ENV !== "production" || location.search.includes("debug")) Object.assign(window, { river: { stage: made, store, session, PIECES, render, kitFor } });
+      studies.snap = (v, size) => made!.specimens.snapshot(v, size);
+      if (process.env.NODE_ENV !== "production" || location.search.includes("debug")) Object.assign(window, { river: { stage: made, store, session, studies, PIECES, render, kitFor } });
       // A first visit opens on the images; a return opens on the work.
       if (!store.restored) session.set({ sheet: "half", kind: "tray", pattern: "spiral" });
       else made.frameAll(true);
     });
     const resize = () => made?.resize();
-    const hide = () => document.visibilityState === "hidden" && store.flush();
+    const hide = () => {
+      if (document.visibilityState !== "hidden") return;
+      store.flush();
+      studies.flush();
+    };
     // iOS Safari zooms the page on pinch even with touch-action set.
     const block = (e: Event) => e.preventDefault();
     // Keep the dock above the on-screen keyboard.
@@ -115,6 +124,17 @@ export default function Home() {
       made?.dispose();
     };
   }, []);
+
+  // Pressing images together opens options when there is a model to draw them.
+  useEffect(() => {
+    if (!stage) return;
+    stage.onFuse = (ids) => {
+      if (!can.picture) return false;
+      const refs = ids.flatMap((id) => store.object(id) ?? []).map((o) => store.refOf(o));
+      setTimeout(() => openStudy(refs), 260);
+      return true;
+    };
+  }, [stage, can.picture]);
 
   // ---- adding images and videos -------------------------------------------------
 
@@ -170,7 +190,14 @@ export default function Home() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest("input, textarea, [role=slider]")) return;
-      const { selection, focus, buds, sheet, use } = session.state;
+      const { selection, focus, buds, sheet, use, study, large } = session.state;
+      if (study) {
+        if (e.key === "Escape") {
+          if (large) session.set({ large: null });
+          else void closeStudy(stage);
+        }
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) store.redo();
@@ -184,7 +211,7 @@ export default function Home() {
       } else if ((e.key === "Backspace" || e.key === "Delete") && selection.length) {
         store.remove(selection);
         session.select([]);
-      } else if (e.key === "Enter" && selection.length > 1) stage?.combine(selection);
+      } else if (e.key === "Enter" && selection.length > 1) openStudy(selection.flatMap((id) => store.object(id) ?? []).map((o) => store.refOf(o)));
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -226,7 +253,8 @@ export default function Home() {
 
   const using = s.use ? st.table.objects.find((o) => o.id === s.use && o.kind === "direction") : undefined;
   const directions = st.table.objects.filter((o) => o.kind === "direction");
-  const deep = !!s.focus || !!s.use;
+  const study = list.get(s.study);
+  const deep = !!s.focus || !!s.use || !!study;
   const act = (fn: () => void) => {
     setMenu(false);
     fn();
@@ -268,13 +296,14 @@ export default function Home() {
 
       {stage && using && <Uses key={using.id} stage={stage} objectId={using.id} dir={using.ref} />}
       <Sheet stage={stage} />
+      <AnimatePresence>{stage && study && <StudyView key={study.id} stage={stage} study={study} />}</AnimatePresence>
 
       <header className="top" ref={inset}>
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.button
             key={deep ? "close" : "tables"} className="round float" aria-label={deep ? "Close" : "Tables"}
             initial={{ opacity: 0, scale: 0.7, rotate: deep ? -45 : 0 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} exit={{ opacity: 0, scale: 0.7 }} transition={SPRING}
-            onClick={() => (deep ? session.set({ focus: null, use: null, sheet: "closed" }) : session.set({ kind: "tables", sheet: s.sheet !== "closed" && s.kind === "tables" ? "closed" : "half", selection: [], buds: null }))}
+            onClick={() => (s.large ? session.set({ large: null }) : study ? void closeStudy(stage) : deep ? session.set({ focus: null, use: null, sheet: "closed" }) : session.set({ kind: "tables", sheet: s.sheet !== "closed" && s.kind === "tables" ? "closed" : "half", selection: [], buds: null }))}
           >
             {deep ? <Icon.close /> : <Icon.tables />}
           </motion.button>
@@ -284,10 +313,10 @@ export default function Home() {
             <motion.span className="status" role="status" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={SPRING}>{s.status}</motion.span>
           )}
         </AnimatePresence>
-        <div className="pair float">
+        {!study && <div className="pair float">
           <button aria-label="Undo" disabled={!st.canUndo} onClick={() => store.undo()}><Icon.undo /></button>
           <button aria-label="More" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon.more /></button>
-        </div>
+        </div>}
         <AnimatePresence>
           {menu && (
             <>

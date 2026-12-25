@@ -17,7 +17,7 @@ export function useSession(): SessionState {
 }
 
 export function useAbilities(): Abilities {
-  const [a, set] = useState<Abilities>({ write: false, picture: false });
+  const [a, set] = useState<Abilities>({ write: false, picture: false, known: false });
   useEffect(() => void writerAbilities().then(set), []);
   return a;
 }

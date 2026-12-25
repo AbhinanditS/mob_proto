@@ -18,6 +18,8 @@ export interface SessionState {
   buds: string | null; // direction with its versions spread out
   use: string | null; // direction shown on real pieces
   piece: string; // the piece in the middle
+  study: string | null; // options on show for a set of images
+  large: string | null; // the option opened large
   dial: Dial;
   dragging: boolean;
   over: "bin" | null; // the held object is over the bin
@@ -28,7 +30,7 @@ export interface SessionState {
 
 class Session {
   state: SessionState = {
-    selection: [], sheet: "closed", kind: "tray", pattern: "spiral", near: null, query: null, focus: null, buds: null, use: null, piece: "poster",
+    selection: [], sheet: "closed", kind: "tray", pattern: "spiral", near: null, query: null, focus: null, buds: null, use: null, piece: "poster", study: null, large: null,
     dial: "mix", dragging: false, over: null, peek: null, status: null, tuning: false,
   };
   private listeners = new Set<() => void>();
