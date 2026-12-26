@@ -14,13 +14,13 @@ const NEAR: Record<Rule, Rule[]> = {
   words: ["dots", "tiles", "lines"], paper: ["tiles", "flow", "shards"], weave: ["joiner", "discs", "shards"], discs: ["weave", "rings", "joiner"], joiner: ["weave", "shards", "discs"], shards: ["joiner", "tiles", "weave"],
 };
 
-// An image, or one part of it: "id" or "id@x,y".
-export const spot = (ref: string, x: number, y: number) => `${ref}@${x.toFixed(3)},${y.toFixed(3)}`;
-export function partOf(key: string): { ref: string; at: [number, number] | null } {
+// An image, or one part of it: "id" or "id@x,y,r".
+export const spot = (ref: string, x: number, y: number, r: number) => `${ref}@${x.toFixed(3)},${y.toFixed(3)},${r.toFixed(3)}`;
+export function partOf(key: string): { ref: string; at: [number, number, number] | null } {
   const k = key.lastIndexOf("@");
   if (k < 0) return { ref: key, at: null };
-  const [x, y] = key.slice(k + 1).split(",").map(Number);
-  return { ref: key.slice(0, k), at: [x, y] };
+  const [x, y, r = 0.15] = key.slice(k + 1).split(",").map(Number);
+  return { ref: key.slice(0, k), at: [x, y, r] };
 }
 
 export function firstLitter(pool: string[], count: number, seed: number): Sketch[] {
@@ -112,7 +112,7 @@ class Breeding {
   // What someone liked or pointed at. When that changed, breeding starts anew.
   private wanted(): string[] {
     const liked = [...play.likes].sort((a, b) => b[1] - a[1]).map(([r]) => r).slice(0, 8);
-    const parts = play.details.map((d) => spot(d.ref, d.x, d.y));
+    const parts = play.parts.flatMap((p) => p.yes.slice(0, play.parts.length > 2 ? 1 : 3)).map((s) => spot(s.ref, s.x, s.y, s.r));
     return [...parts, ...liked];
   }
 

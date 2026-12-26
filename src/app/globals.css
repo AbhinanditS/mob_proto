@@ -221,7 +221,7 @@ img { display: block; -webkit-user-drag: none; }
 .play-top button[aria-selected="true"] { color: var(--ink); }
 .play-top i { position: absolute; inset: 0; border-radius: 18px; background: var(--fill); }
 .play-top span { position: relative; }
-.play-hint { position: absolute; z-index: 5; left: 50%; translate: -50% 0; padding: 9px 16px; border-radius: 99px; background: rgba(34, 34, 34, 0.88); color: #fff; font-size: 14px; font-weight: 500; white-space: nowrap; pointer-events: none; transition: opacity 300ms, transform 300ms; }
+.play-hint { position: absolute; z-index: 5; left: 50%; translate: -50% 0; padding: 9px 16px; border-radius: 99px; background: rgba(34, 34, 34, 0.88); color: #fff; font-size: 14px; font-weight: 500; white-space: nowrap; pointer-events: none; transition: opacity 300ms, transform 300ms; max-width: calc(100vw - 16px); }
 .play-hint[data-off] { opacity: 0; transform: translateY(8px); }
 .play-dock { width: min(calc(100vw - 24px), 440px); padding: 8px 12px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .play-line { display: flex; align-items: center; min-height: 44px; }
@@ -233,9 +233,29 @@ img { display: block; -webkit-user-drag: none; }
 .fader[data-own] i { background: #fff; box-shadow: inset 0 0 0 1.5px var(--ink); }
 .fader b { position: absolute; bottom: 5px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--rausch); }
 .fader span { position: relative; font-size: 13px; font-weight: 500; pointer-events: none; }
-.crops { flex: 1; display: flex; gap: 8px; padding-left: 2px; }
+.detail-dock { gap: 8px; }
+.shelf, .motifs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.shelf { flex: 1; min-width: 0; margin: -4px 0 -4px -4px; padding: 4px 6px 4px 4px; }
+.shelf button { flex: none; width: 44px; height: 44px; border-radius: 50%; }
+.shelf button[aria-pressed="true"]:not(.add) { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--ink); }
+.shelf .add { display: grid; place-items: center; background: var(--fill); }
+.shelf .add:disabled { opacity: 1; box-shadow: inset 0 0 0 1.5px var(--ink); background: none; }
+.pairs { flex: none; display: flex; margin-left: 8px; padding: 3px; border-radius: 20px; background: var(--fill); }
+.pairs button { height: 34px; padding: 0 13px; border-radius: 17px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.pairs button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14); }
+.motifs { margin: 0 -12px; padding: 0 12px; }
+.motifs button { flex: none; border-radius: 16px; }
+.motifs .crop { width: 60px; height: 60px; border-radius: 16px; }
+.named input { flex: 1; min-width: 0; height: 44px; padding-left: 4px; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; -webkit-user-select: text; user-select: text; text-overflow: ellipsis; }
+.named input::placeholder { color: var(--ink); opacity: 1; }
+.named input:focus-visible { outline: none; }
+.named input:focus::placeholder { color: var(--ink-3); }
+.named span { flex: none; padding: 0 4px 0 8px; font-size: 13px; color: var(--ink-2); }
+.dial.small { height: 44px; border-radius: 22px; }
+.dial.small .dial-fill { border-radius: 22px; }
+.dial.small .dial-fill i { top: 13px; }
+.dial.small .dial-name { line-height: 44px; left: 18px; font-size: 14px; }
 .crop { display: block; width: 44px; height: 44px; border-radius: 50%; background-repeat: no-repeat; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
-.dial.off { opacity: 0.4; pointer-events: none; }
 
 .breed { position: absolute; z-index: 4; left: 0; right: 0; display: grid; place-items: center; }
 .litter { display: grid; gap: 14px; }
@@ -326,7 +346,11 @@ img { display: block; -webkit-user-drag: none; }
   .card-inner:has(.play-dock) { max-width: none; }
   .play-dock:has(.faders) { width: min(calc(100vw - 40px), 1120px); }
   .faders { grid-template-columns: repeat(6, 1fr); }
-  .play-dock:has(.crops), .play-dock:has(.dial) { width: 440px; }
+  .play-dock:has(.dial) { width: 460px; }
+  .play-dock.detail-dock { width: min(calc(100vw - 40px), 1120px); grid-template-columns: minmax(0, auto) minmax(0, 1fr) 250px; align-items: center; gap: 18px; padding: 10px 14px; }
+  .detail-dock .motifs { margin: 0; padding: 0; mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+  .detail-dock .motifs .crop { width: 48px; height: 48px; border-radius: 14px; }
+  .detail-dock .shelf { max-width: 420px; }
 }
 @media (max-width: 599px) {
   .litter { gap: 8px; }

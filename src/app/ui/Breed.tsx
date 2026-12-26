@@ -59,7 +59,7 @@ function sourceOf(stage: Stage, key: string): Source | null {
   const words = own.length ? own : TERMS.map((_, i) => i).sort((a, b) => z[b] - z[a]).slice(0, 3).map((i) => TERMS[i].label);
   return {
     px, aspect, colours, words, photo: el, pw: el?.naturalWidth ?? 0, ph: el?.naturalHeight ?? 0,
-    look: at ? { ...look, frame: [at[0], at[1], 0.17 / aspect, 0.17] } : look,
+    look: at ? { ...look, frame: [at[0], at[1], (at[2] * 1.25) / aspect, at[2] * 1.25] } : look,
   };
 }
 

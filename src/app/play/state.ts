@@ -6,7 +6,8 @@ import * as idb from "../idb";
 import { sameSense, TERMS } from "../lexicon";
 import { places, Q } from "../measure";
 import { store } from "../store";
-import { clamp } from "../types";
+import { clamp, uid } from "../types";
+import type { Part, Spot } from "./parts";
 
 export type Mode = "field" | "detail" | "breed";
 export const MODES: { key: Mode; name: string }[] = [
@@ -20,12 +21,8 @@ export interface Fader {
   half: number; // half its length; 0.5 or more means that all of it is fine
 }
 export const OPEN: Fader = { at: 0.5, half: 0.5 };
+export const MAX_PARTS = 8;
 
-export interface Detail {
-  ref: string;
-  x: number; // 0..1 in the image
-  y: number;
-}
 
 const smooth = (a: number, b: number, x: number) => {
   const t = clamp((x - a) / (b - a));
@@ -50,13 +47,18 @@ class PlayState {
   likes = new Map<string, number>(); // ref → how much, 0..3
   drops = new Map<string, number>();
   set: (Fader | null)[] = Array.from({ length: Q }, () => null); // moved by hand
-  details: Detail[] = [];
+  parts: Part[] = []; // what was pointed at, sharpened by yes and no
+  active: string | null = null; // the part on show in Detail
+  look: "wall" | "part" | "both" | "between" = "wall"; // what Detail shows
+  lens = 0.13; // size of what is pointed at, as a share of the image height
+  about = new Map<string, { name: string; count: number }>(); // what the search says about each part
   matches = new Map<string, number>(); // ref → how well it has those details, 0..1
-  close = 0.75; // Detail: 0 = whole images, 1 = only the part
+  close = 0.8; // Detail: 0 = whole images, 1 = only the part
   seen = new Map<string, number>(); // how often it was on show and passed over
   private placeCache: { key: string; of: Map<string, number[]> } | null = null;
   private listeners = new Set<() => void>();
   private rev = 0;
+  doc = 0; // counts changes that the ways of playing must follow
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   subscribe = (fn: () => void) => {
@@ -64,26 +66,36 @@ class PlayState {
     return () => void this.listeners.delete(fn);
   };
   snapshot = () => this.rev;
-  emit() {
+  private call() {
     this.rev++;
     for (const fn of this.listeners) fn();
+  }
+  emit() {
+    this.doc++;
+    this.call();
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(this.save, 500);
   }
   private save = () => {
-    const { likes, drops, set, details, close } = this;
-    idb.put("state", "play", { likes: [...likes], drops: [...drops], set, details, close }).catch((err) => console.warn("Play not saved:", err));
+    const { likes, drops, set, parts, active, look, lens, close } = this;
+    idb.put("state", "play", { likes: [...likes], drops: [...drops], set, parts, active, look, lens, close }).catch((err) => console.warn("Play not saved:", err));
   };
   async load() {
     try {
-      const s = await idb.get<{ likes: [string, number][]; drops: [string, number][]; set: (Fader | null)[]; details: Detail[]; close: number }>("state", "play");
-      if (!s || this.likes.size || this.details.length) return;
+      const s = await idb.get<{ likes: [string, number][]; drops: [string, number][]; set: (Fader | null)[]; close: number; lens?: number; parts?: Part[]; active?: string | null; look?: PlayState["look"]; details?: { ref: string; x: number; y: number }[] }>("state", "play");
+      if (!s || this.likes.size || this.parts.length) return;
       const known = ([ref]: [string, number]) => store.lib.indexOf(ref) >= 0;
       this.likes = new Map(s.likes.filter(known));
       this.drops = new Map(s.drops.filter(known));
       if (s.set.length === Q) this.set = s.set;
-      this.details = s.details.filter((d) => store.lib.indexOf(d.ref) >= 0);
+      const here = (q: { ref: string }) => store.lib.indexOf(q.ref) >= 0;
+      // Before, a detail was one point.
+      const old = (s.details ?? []).map((d): Part => ({ id: uid("q"), name: "", yes: [{ ...d, r: 0.13 }], no: [] }));
+      this.parts = (s.parts ?? old).map((p) => ({ ...p, yes: p.yes.filter(here), no: p.no.filter(here) })).filter((p) => p.yes.length);
+      this.active = this.parts.some((p) => p.id === s.active) ? s.active! : null;
+      this.look = this.active ? "part" : s.look === "both" || s.look === "between" ? (this.parts.length > 1 ? s.look : "wall") : "wall";
       this.close = s.close;
+      this.lens = s.lens ?? this.lens;
       this.emit();
     } catch (err) {
       console.warn("Play not restored:", err);
@@ -100,12 +112,51 @@ class PlayState {
     this.likes.clear();
     this.drops.clear();
     this.seen.clear();
-    this.details = [];
+    this.parts = [];
+    this.active = null;
+    this.look = "wall";
     this.set = this.set.map(() => null);
     this.emit();
   }
   get empty() {
-    return this.likes.size + this.drops.size + this.details.length === 0 && this.set.every((f) => !f);
+    return this.likes.size + this.drops.size + this.parts.length === 0 && this.set.every((f) => !f);
+  }
+
+  // ---- parts ----------------------------------------------------------------
+
+  get part(): Part | undefined {
+    return this.parts.find((p) => p.id === this.active);
+  }
+  addPart(s: Spot) {
+    const p: Part = { id: uid("q"), name: "", yes: [s], no: [] };
+    this.parts = [...this.parts, p].slice(-MAX_PARTS);
+    this.show(p.id);
+  }
+  changePart(id: string, change: Partial<Part>) {
+    this.parts = this.parts.map((p) => (p.id === id ? { ...p, ...change } : p));
+    this.emit();
+  }
+  removePart(id: string) {
+    this.parts = this.parts.filter((p) => p.id !== id);
+    if (this.active === id || this.parts.length < 2) this.show(null);
+    else this.emit();
+  }
+  // One part, the wall, or several parts at once.
+  show(what: string | null | "both" | "between") {
+    this.active = this.parts.some((p) => p.id === what) ? what : null;
+    this.look = this.active ? "part" : (what === "both" || what === "between") && this.parts.length > 1 ? what : "wall";
+    this.emit();
+  }
+  together = true; // some image has all parts
+  meet(yes: boolean) {
+    if (yes === this.together) return;
+    this.together = yes;
+    queueMicrotask(() => this.call());
+  }
+  // What the search found. It must not start another search.
+  tell(about: PlayState["about"]) {
+    this.about = about;
+    queueMicrotask(() => this.call());
   }
 
   // ---- qualities ------------------------------------------------------------
@@ -126,6 +177,8 @@ class PlayState {
     const refs = [...this.likes.keys()];
     return rangeOf(refs.map((r) => this.placeOf(r)[q]), refs.map((r) => Math.min(1.5, this.likes.get(r)!)));
   }
+
+  faders = () => Array.from({ length: Q }, (_, q) => this.fader(q));
 
   // ---- how much an image is wanted ---------------------------------------------
 
@@ -149,7 +202,7 @@ class PlayState {
       const o = store.lib.get(ref);
       if (o) v -= 2.6 * s * smooth(0.1, 0.62, dot(it.fused, o.fused));
     }
-    if (this.details.length) v += 2.2 * (this.matches.get(it.id) ?? 0);
+    if (this.parts.length) v += 2.2 * (this.matches.get(it.id) ?? 0);
     const p = this.placeOf(it.id);
     for (let q = 0; q < Q; q++) {
       const f = faders[q];

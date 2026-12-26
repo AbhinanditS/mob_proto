@@ -42,7 +42,9 @@ export class Library {
     return () => void this.listeners.delete(fn);
   }
 
+  rev = 0; // counts every change to the images
   private emit() {
+    this.rev++;
     this.readings.clear();
     for (const fn of this.listeners) fn();
   }
