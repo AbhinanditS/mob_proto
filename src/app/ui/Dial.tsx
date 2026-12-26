@@ -71,7 +71,7 @@ export function ParamDial({ dir, k, value }: { dir: string; k: ParamKey; value: 
       ref={el} className={`dial${held ? " held" : ""}`} {...drag} onKeyDown={key}
       role="slider" tabIndex={0} aria-label={NAMES[k]} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)} aria-valuetext={stateOf(k, value)}
     >
-      <motion.div className="dial-fill" initial={false} animate={{ width: `calc(56px + (100% - 56px) * ${value.toFixed(4)})` }} transition={held ? { duration: 0 } : SPRING}><i /></motion.div>
+      <motion.div className="dial-fill" initial={false} animate={{ width: `calc(54px + (100% - 54px) * ${value.toFixed(4)})` }} transition={held ? { duration: 0 } : SPRING}><i /></motion.div>
       <span className="dial-name">{NAMES[k]}</span>
       <span className="dial-state">{stateOf(k, value)}</span>
     </div>

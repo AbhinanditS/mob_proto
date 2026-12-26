@@ -10,7 +10,7 @@ import { store } from "../store";
 import { clamp, lerp } from "../types";
 import type { Box } from "./cells";
 import { roundRect, type Fit as Place, type Painter } from "./paint";
-import { bestIn, blend, compare, radiusOf, vectorAt, type Board, type Fit, type Match, type Part, type Spot } from "./parts";
+import { bestIn, blend, compare, radiusOf, type Board, type Fit, type Match, type Part, type Spot } from "./parts";
 import { play } from "./state";
 
 const G: number = DETAIL_GRID;
@@ -19,12 +19,28 @@ const P: number = PARTS;
 const GLIDE = { stiffness: 120, damping: 0.92 };
 const TOUCH_SLOP = 8;
 const THROW = 54;
+const REVEAL = 900; // ms
+const SURE = 0.67; // above it a match is shown as the same thing, below it as a question
 const STEPS = 9; // on the way from one part to the next
 
 const smooth = (a: number, b: number, x: number) => {
   const t = clamp((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
+
+const circle = (x: number, y: number, r: number) => Array.from({ length: 48 }, (_, k) => (k % 2 ? y + Math.sin(((k - 1) / 48) * 6.2832) * r : x + Math.cos((k / 48) * 6.2832) * r));
+const COARSE = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+
+// A crop that is to be laid out.
+interface Laid {
+  ref: string;
+  x: number;
+  y: number;
+  span: number;
+  large: boolean;
+  ask: "" | "no" | "both";
+  near?: boolean; // close, but not it: shown apart, under a line
+}
 
 interface Tile {
   ref: string;
@@ -37,6 +53,7 @@ interface Tile {
   s: Spring; // height of the crop as a share of the image
   a: Spring; // how sure the match is
   dot: Spring; // 1 when it is an example
+  ask: "" | "no" | "both"; // the buttons on it: take it out, or say yes or no
   wait: number;
 }
 
@@ -69,6 +86,14 @@ export class Wall {
   ready = false;
   private outline: number[] = [];
   private path: string[] = []; // the order of the images between parts
+  private left = 0; // where the wall was scrolled to
+  private until = 0; // until then the light shows on the wall what was found
+  private get reveal() {
+    return performance.now() < this.until;
+  }
+  label: { y: number; text: string } | null = null; // the line above the unsure ones
+  tag: HTMLElement | null = null; // its element, set by React
+  private over: Tile | null = null; // under the pointer
   private cache = new Map<string, Fit>();
   private cacheFor = "";
   private studied = "";
@@ -137,7 +162,7 @@ export class Wall {
       const f = same?.stamp === stamp(p) ? same : this.search(p, board);
       if (f) this.found.set(p.id, Object.assign(f, { stamp: stamp(p) }));
     }
-    const all = [...this.found.values()];
+    const all = play.kept.flatMap((p) => this.found.get(p.id) ?? []);
     play.matches.clear();
     if (board && all.length) board.ids.forEach((ref, i) => play.matches.set(ref, all.reduce((s, f) => s + f.sure[i], 0) / all.length));
     play.tell(new Map([...this.found].map(([id, f]) => [id, { name: f.name, count: f.count }])));
@@ -161,7 +186,7 @@ export class Wall {
     const usual = scores[scores.length >> 1] ?? 0;
     const top = Math.max(usual + 0.12, ((scores[0] ?? 0) + (scores[1] ?? 0) + (scores[2] ?? 0)) / 3);
     const sure = Float32Array.from(best, (m, i) => (own.has(board.ids[i]) ? 1 : out.has(board.ids[i]) ? 0 : smooth(0.46, 0.82, (m.score - usual) / (top - usual)) * smooth(0.5, 0.76, m.score)));
-    return { fit, best, sure, count: sure.filter((s) => s > 0.5).length, name: nameOf(board.ids, sure) };
+    return { fit, best, sure, count: sure.filter((s) => s > SURE).length, name: nameOf(board.ids, sure) };
   }
 
   // The images that show a part best, for the sheet and for breeding.
@@ -171,26 +196,11 @@ export class Wall {
     return store.lib.items.map((it, i) => ({ ref: it.id, sure: f.sure[i], ...f.best[i] })).filter((m) => m.sure > 0.25).sort((a, b) => b.sure - a.sure || b.score - a.score).slice(0, n);
   }
 
-  // The light map: under the pointer one quick comparison, else what was found.
-  private shine(spot: Spot | null, fits: Fit[]) {
+  // The light map of what was found.
+  private shine(fits: Fit[]) {
     const items = store.lib.items;
     if (this.light.length !== items.length * P) this.light = new Uint8Array(items.length * P);
-    let sims: Float32Array;
-    if (spot) {
-      sims = new Float32Array(items.length * P).fill(-1);
-      const own = this.of(spot.ref);
-      if (!own) return;
-      const v = vectorAt(own, spot.x, spot.y).map((x) => x / 127);
-      items.forEach((it, i) => {
-        const b = this.of(it.id);
-        if (!b) return;
-        for (let p = 0, o = 0; p < P; p++) {
-          let s = 0;
-          for (let k = 0; k < D; k++) s += v[k] * b[o++];
-          sims[i * P + p] = s;
-        }
-      });
-    } else sims = fits[0].score.map((s, j) => Math.max(s, ...fits.slice(1).map((f) => f.score[j])));
+    const sims = fits[0].score.map((s, j) => Math.max(s, ...fits.slice(1).map((f) => f.score[j])));
     // Lit is what stands out on this board, so a plain ground does not light
     // everything and a rare thing is still found.
     const count = new Uint32Array(512);
@@ -205,8 +215,8 @@ export class Wall {
       for (let k = 511; k >= 0; k--) if ((seen += count[k]) >= total * share) return (k + 0.5) / 256 - 1;
       return -1;
     };
-    const lo = at(0.12);
-    const hi = Math.max(lo + 0.08, at(0.005));
+    const lo = at(0.06);
+    const hi = Math.max(lo + 0.08, at(0.004));
     for (let i = 0; i < sims.length; i++) this.light[i] = sims[i] <= -1 ? 0 : clamp((sims[i] - lo) / (hi - lo)) * 255;
     this.dirty = true;
   }
@@ -219,19 +229,21 @@ export class Wall {
     const by = new Map(this.tiles.map((t) => [t.ref, t]));
     const first = this.tiles.length === 0;
     const placed = new Set<string>();
-    const place = (ref: string, x: number, y: number, tw: number, th: number, u: number, v: number, s: number, a: number, k: number, dot = 0) => {
+    const place = (ref: string, x: number, y: number, tw: number, th: number, u: number, v: number, s: number, a: number, k: number, dot = 0, ask: Tile["ask"] = "") => {
       placed.add(ref);
       let t = by.get(ref);
       if (!t) {
-        t = { ref, x: new Spring(x), y: new Spring(first ? y + 60 : y), w: new Spring(first ? tw : 0), h: new Spring(first ? th : 0), u: new Spring(u), v: new Spring(v), s: new Spring(s), a: new Spring(a), dot: new Spring(0), wait: 0 };
+        t = { ref, x: new Spring(x), y: new Spring(first ? y + 60 : y), w: new Spring(first ? tw : 0), h: new Spring(first ? th : 0), u: new Spring(u), v: new Spring(v), s: new Spring(s), a: new Spring(a), dot: new Spring(0), ask: "", wait: 0 };
         this.tiles.push(t);
       }
       t.x.to = x; t.y.to = y; t.w.to = tw; t.h.to = th; t.u.to = u; t.v.to = v; t.s.to = s; t.a.to = a; t.dot.to = dot;
+      t.ask = ask;
       t.wait = Math.min(k * 0.006, 0.24);
     };
     const phone = w < 600;
     const gap = phone ? 6 : 10;
-    const view = play.look;
+    const view = this.showing;
+    this.label = null;
 
     if (view === "wall") {
       this.path = [];
@@ -250,36 +262,47 @@ export class Wall {
       this.length = Math.max(...y);
     } else {
       const cols = phone ? 3 : clamp(Math.round(w / 176), 4, 10);
-      const c = (w - gap * (cols - 1)) / cols;
-      const list = view === "part" ? this.asPart() : view === "both" ? this.asBoth() : this.asPath();
+      const list: Laid[] = view === "part" ? this.asPart() : view === "both" ? this.asBoth() : this.asPath();
       this.path = view === "between" ? list.map((q) => q.ref) : [];
       // Squares in rows, large ones where they fit.
-      const full: boolean[][] = [];
-      const free = (x: number, y: number, n: number) => {
-        for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) if (x + u >= cols || full[y + v]?.[x + u]) return false;
-        return true;
+      const pack = (items: Laid[], cols: number, top: number, first: number) => {
+        const c = (w - gap * (cols - 1)) / cols;
+        const full: boolean[][] = [];
+        const free = (x: number, y: number, n: number) => {
+          for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) if (x + u >= cols || full[y + v]?.[x + u]) return false;
+          return true;
+        };
+        let from = 0;
+        items.forEach((q, k) => {
+          const n = q.large ? 2 : 1;
+          let x = 0;
+          let y = from;
+          if (view === "between") {
+            // Back and forth, so that neighbours on the path stay neighbours.
+            y = Math.floor(k / cols);
+            x = y % 2 ? cols - 1 - (k % cols) : k % cols;
+          } else {
+            while (!free(x, y, n)) if (++x >= cols) [x, y] = [0, y + 1];
+          }
+          for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) (full[y + v] ??= [])[x + u] = true;
+          while (full[from] && Array.from({ length: cols }, (_, u) => full[from][u]).every(Boolean)) from++;
+          const size = c * n + gap * (n - 1);
+          const a = store.aspect(q.ref);
+          const whole = Math.min(1, a); // the largest square, as a share of the height
+          const s = lerp(whole, clamp(q.span, 0.09, whole), play.close);
+          place(q.ref, x * (c + gap) + size / 2, top + y * (c + gap) + size / 2, size, size, clamp(q.x, s / 2 / a, 1 - s / 2 / a), clamp(q.y, s / 2, 1 - s / 2), s, 1, first + k, q.large ? 1 : 0, q.ask);
+        });
+        return top + full.length * (c + gap);
       };
-      let from = 0;
-      list.forEach((q, k) => {
-        const n = q.large ? 2 : 1;
-        let x = 0;
-        let y = from;
-        if (view === "between") {
-          // Back and forth, so that neighbours on the path stay neighbours.
-          y = Math.floor(k / cols);
-          x = y % 2 ? cols - 1 - (k % cols) : k % cols;
-        } else {
-          while (!free(x, y, n)) if (++x >= cols) [x, y] = [0, y + 1];
-        }
-        for (let v = 0; v < n; v++) for (let u = 0; u < n; u++) (full[y + v] ??= [])[x + u] = true;
-        while (full[from] && Array.from({ length: cols }, (_, u) => full[from][u]).every(Boolean)) from++;
-        const size = c * n + gap * (n - 1);
-        const a = store.aspect(q.ref);
-        const whole = Math.min(1, a); // the largest square, as a share of the height
-        const s = lerp(whole, clamp(q.span, 0.09, whole), play.close);
-        place(q.ref, x * (c + gap) + size / 2, y * (c + gap) + size / 2, size, size, clamp(q.x, s / 2 / a, 1 - s / 2 / a), clamp(q.y, s / 2, 1 - s / 2), s, q.a, k, q.large ? 1 : 0);
-      });
-      this.length = full.length * (c + gap);
+      const sure = list.filter((q) => !q.near);
+      const maybe = list.filter((q) => q.near);
+      this.length = pack(sure, cols, 0, 0);
+      if (maybe.length) {
+        // The unsure ones have their own place, under a line that says so.
+        this.label = { y: this.length + 26, text: view === "both" ? "Close to it" : sure.length > 1 ? "Maybe" : "Nothing is quite the same. Maybe one of these?" };
+        const more = phone ? 3 : cols + 1;
+        this.length = pack(maybe.slice(0, more * 2), more, this.length + 48, sure.length);
+      }
     }
     // The others shrink where they are.
     const known = new Set(items.map((it) => it.id));
@@ -291,6 +314,10 @@ export class Wall {
     }
     this.scroll.to = clamp(this.scroll.to, 0, this.max);
   }
+  // What is on screen: right after a click still the wall, with the light on.
+  private get showing() {
+    return this.reveal ? "wall" : play.look;
+  }
   private get max() {
     return Math.max(0, this.length - this.box.h);
   }
@@ -301,13 +328,16 @@ export class Wall {
     if (!f) return [];
     const yes = new Set(p.yes.map((s) => s.ref));
     const order = p.yes.map((s) => s.ref);
-    const list = store.lib.items.map((it, i) => ({ ref: it.id, x: f.best[i].x, y: f.best[i].y, span: f.best[i].r * 2.5, a: lerp(0.32, 1, f.sure[i]), sure: f.sure[i], score: f.best[i].score, large: yes.has(it.id) }));
-    return list.filter((q) => q.sure > 0.03).sort((a, b) => Number(b.large) - Number(a.large) || (a.large ? order.indexOf(a.ref) - order.indexOf(b.ref) : b.sure - a.sure || b.score - a.score));
+    const list = store.lib.items.map((it, i) => ({
+      ref: it.id, x: f.best[i].x, y: f.best[i].y, span: f.best[i].r * 2.5, sure: f.sure[i], score: f.best[i].score, large: yes.has(it.id),
+      ask: (yes.has(it.id) ? (p.yes.length > 1 ? "no" : "") : f.sure[i] > SURE ? "no" : "both") as Tile["ask"],
+    }));
+    return list.filter((q) => q.sure > 0.03).map((q) => ({ ...q, near: q.ask === "both" })).sort((a, b) => Number(b.large) - Number(a.large) || (a.large ? order.indexOf(a.ref) - order.indexOf(b.ref) : b.sure - a.sure || b.score - a.score));
   }
 
   // Images that have all parts, cut so that all of them are in view.
   private asBoth() {
-    const fs = play.parts.map((p) => this.found.get(p.id)).filter((f): f is Found => !!f);
+    const fs = play.mix.map((p) => this.found.get(p.id)).filter((f): f is Found => !!f);
     const list = store.lib.items.map((it, i) => {
       const s = fs.map((f) => f.sure[i]);
       const m = fs.map((f) => f.best[i]);
@@ -317,24 +347,26 @@ export class Wall {
       const t = Math.min(...m.map((q) => q.y - q.r * 0.8));
       const b = Math.max(...m.map((q) => q.y + q.r * 0.8));
       const sure = 0.65 * Math.min(...s) + (0.35 * s.reduce((x, y) => x + y, 0)) / s.length;
-      return { ref: it.id, x: (l + r) / 2, y: (t + b) / 2, span: Math.max((r - l) * a, b - t), sure, a: lerp(0.32, 1, smooth(0.2, 0.7, sure)), large: false };
+      return { ref: it.id, x: (l + r) / 2, y: (t + b) / 2, span: Math.max((r - l) * a, b - t), sure, large: false, ask: "" as Tile["ask"] };
     }).sort((a, b) => b.sure - a.sure);
-    play.meet(list[0]?.sure > 0.5);
-    return list.filter((q, k) => q.sure > 0.16 || k < 12).slice(0, 60);
+    const n = list.filter((q) => q.sure > 0.42).length;
+    play.meet(n);
+    // The next ones are shown apart. When nothing has all, they are all there is.
+    return list.slice(0, Math.min(n, 60) + 14).map((q, k) => ({ ...q, near: n > 0 && k >= n }));
   }
 
   // From one part to the next, by way of the images that have something of
   // both. The way is cut into steps, and every step gets the images that fit it
   // best. Taking each image where it fits best would leave the middle empty.
   private asPath() {
-    const parts = play.parts.filter((p) => this.found.has(p.id));
+    const parts = play.mix.filter((p) => this.found.has(p.id));
     const fs = parts.map((p) => this.found.get(p.id)!);
     const items = store.lib.items;
     const ends = new Set(parts.map((p) => p.yes[0].ref));
-    const out: { ref: string; x: number; y: number; span: number; at: number; a: number; large: boolean }[] = [];
+    const out: { ref: string; x: number; y: number; span: number; at: number; large: boolean; ask: Tile["ask"] }[] = [];
     parts.forEach((p, k) => {
       const s = p.yes[0];
-      out.push({ ref: s.ref, x: s.x, y: s.y, span: s.r * 2.5, at: k, a: 1, large: false });
+      out.push({ ref: s.ref, x: s.x, y: s.y, span: s.r * 2.5, at: k, large: false, ask: "" });
     });
     const used = new Set(ends);
     for (let k = 0; k + 1 < fs.length; k++) {
@@ -368,7 +400,7 @@ export class Wall {
         used.add(ref);
         const r = lerp(radiusOf(parts[k]), radiusOf(parts[k + 1]), (f.step + 0.5) / STEPS);
         const more = f.m / top[f.step];
-        out.push({ ref, x: ((f.p % G) + 0.5) / G, y: (Math.floor(f.p / G) + 0.5) / G, span: r * 2.5, at: k + (f.step + 0.5 + (f.step < STEPS / 2 ? 1 - more : more - 1) * 0.9) / STEPS, a: 1, large: false });
+        out.push({ ref, x: ((f.p % G) + 0.5) / G, y: (Math.floor(f.p / G) + 0.5) / G, span: r * 2.5, at: k + (f.step + 0.5 + (f.step < STEPS / 2 ? 1 - more : more - 1) * 0.9) / STEPS, large: false, ask: "" });
       }
     }
     return out.sort((p, q) => p.at - q.at);
@@ -391,11 +423,27 @@ export class Wall {
     return { ref: t.ref, x: clamp(t.u.x + ((px / t.h.x) * t.s.x) / a), y: clamp(t.v.x + (py / t.h.x) * t.s.x), r: play.lens };
   }
   hover(x: number, y: number): boolean {
+    this.over = this.tileAt(x, y);
     if (!this.press) this.live = play.look === "wall" ? this.at(x, y) : null;
-    return !!this.tileAt(x, y);
+    return !!this.over;
   }
   leave() {
+    this.over = null;
     if (!this.press) this.live = null;
+  }
+
+  // The buttons on a tile: no on the left, yes on the right.
+  private buttons(t: Tile): { no: [number, number] | null; yes: [number, number] | null; r: number } {
+    const r = clamp(t.w.x * 0.105, 13, 17);
+    const y = this.box.y + t.y.x - this.scroll.x + t.h.x / 2 - r - 8;
+    const x = this.box.x + t.x.x;
+    const l = x - t.w.x / 2 + r + 8;
+    return { r, no: t.ask ? [l, y] : null, yes: t.ask === "both" ? [x + t.w.x / 2 - r - 8, y] : null };
+  }
+  private buttonAt(t: Tile, x: number, y: number): "yes" | "no" | null {
+    const b = this.buttons(t);
+    const on = (p: [number, number] | null) => p && Math.hypot(x - p[0], y - p[1]) < b.r + 7;
+    return on(b.no) ? "no" : on(b.yes) ? "yes" : null;
   }
   down(x: number, y: number, mouse: boolean) {
     this.press = { x, y, s0: this.scroll.x, t: performance.now(), kind: "tap", tile: this.tileAt(x, y), dx: 0, dy: 0, mouse, from: this.at(x, y) };
@@ -448,15 +496,22 @@ export class Wall {
       this.live = null;
       if (s) {
         play.lens = s.r;
-        this.start(s);
+        this.start(s, true);
       }
       return;
     }
     const s = this.at(x, y);
     this.live = null;
     if (!s) return;
-    if (play.look === "part") this.answer(s.ref, true);
-    else if (play.look === "wall") this.start(s);
+    if (this.reveal) return;
+    if (play.look === "part") {
+      const t = this.tileAt(x, y)!;
+      const hit = this.buttonAt(t, x, y);
+      if (hit === "no") this.answer(s.ref, false);
+      else if (hit === "yes" || t.ask === "both") this.answer(s.ref, true);
+      return;
+    }
+    if (play.look === "wall") this.start(s, true);
     else {
       // Something found with several parts, or in between, is a part of its own.
       const t = this.tileAt(x, y)!;
@@ -470,14 +525,16 @@ export class Wall {
     this.scroll.jump(clamp(this.scroll.x + dy, 0, this.max));
   }
 
-  start(s: Spot) {
+  // Look for a part. From the wall, the light first shows where it was found.
+  start(s: Spot, show = false) {
     if (!this.of(s.ref)) return;
     this.live = null;
+    this.until = show && !matchMedia("(prefers-reduced-motion: reduce)").matches ? performance.now() + REVEAL : 0;
     store.signal("look", [s.ref]);
     play.addPart(s);
   }
-  // Yes: this is the same thing. No: it only looks like it. Yes to an example
-  // takes the example back.
+  // Yes: this is the same thing. No: it only looks like it. On an example both
+  // take the example back.
   answer(ref: string, yes: boolean) {
     const p = play.part;
     const f = p && this.found.get(p.id);
@@ -485,14 +542,15 @@ export class Wall {
     const m = f.best[store.lib.indexOf(ref)];
     const s: Spot = { ref, x: m.x, y: m.y, r: m.r };
     const is = p.yes.some((q) => q.ref === ref);
-    if (yes && is) {
+    if (is) {
+      // Not an example any more; that does not make it wrong.
       if (p.yes.length > 1) play.changePart(p.id, { yes: p.yes.filter((q) => q.ref !== ref) });
       return;
     }
     if (yes) {
       play.changePart(p.id, { yes: [...p.yes, s], no: p.no.filter((q) => q.ref !== ref) });
       store.signal("look", [ref]);
-    } else if (!is || p.yes.length > 1) play.changePart(p.id, { yes: p.yes.filter((q) => q.ref !== ref), no: [...p.no.filter((q) => q.ref !== ref), s] });
+    } else play.changePart(p.id, { no: [...p.no.filter((q) => q.ref !== ref), s] });
   }
 
   // ---- frame -----------------------------------------------------------------------
@@ -504,25 +562,30 @@ export class Wall {
       this.live = this.at(p.x, p.y);
     }
     this.study();
-    const view = `${play.look}|${play.active}`;
-    const key = `${rev}|${this.box.w}|${this.box.h}|${store.lib.items.length}|${store.lib.parts.size}|${this.ready}`;
+    const view = `${this.showing}|${play.active}`;
+    const key = `${view}|${rev}|${this.box.w}|${this.box.h}|${store.lib.items.length}|${store.lib.parts.size}|${this.ready}`;
     if (key !== this.key) {
       this.key = key;
-      if (view !== this.seenView) this.scroll.to = 0;
-      this.seenView = view;
+      // Each view starts at its top, but the wall is found again where it was left.
+      const page = this.showing === "wall" ? "wall" : view;
+      if (page !== this.seenView) {
+        if (this.seenView === "wall") this.left = this.scroll.to;
+        this.scroll.to = page === "wall" ? this.left : 0;
+      }
+      this.seenView = page;
       this.layout();
     }
     const wall = play.look === "wall";
-    const fits = wall ? [] : (play.look === "part" ? [play.part] : play.parts).map((q) => q && this.found.get(q.id)?.fit).filter((f): f is Fit => !!f);
-    const id = this.live ? JSON.stringify([this.live.ref, this.live.x, this.live.y]) : fits.length ? `${view}|${this.studied}` : this.lightFor;
+    const fits = wall ? [] : (play.look === "part" ? [play.part] : play.mix).map((q) => q && this.found.get(q.id)?.fit).filter((f): f is Fit => !!f);
+    const id = fits.length ? `${play.look}|${play.active}|${this.studied}` : this.lightFor;
     if (id !== this.lightFor) {
-      this.shine(this.live, fits);
+      this.shine(fits);
       this.lightFor = id;
     }
-    // The light follows the pointer on the wall. Close in on a part, the crop
-    // itself says enough.
-    this.dark.to = wall ? (this.live ? 1 : 0) : fits.length ? 0.9 * (1 - play.close) ** 1.5 : 0;
-    let busy = !!p;
+    // Everything else goes away for a moment. After that the crops say enough,
+    // unless whole images are shown.
+    this.dark.to = this.reveal ? 1 : fits.length ? 0.9 * (1 - play.close) ** 1.5 : 0;
+    let busy = !!p || this.reveal;
     if (this.dark.step(dt, { stiffness: 200, damping: 1 }, 0.004)) busy = true;
     if (this.scroll.step(dt, { stiffness: 60, damping: 1 }, 0.1)) busy = true;
     for (const t of this.tiles) {
@@ -540,6 +603,12 @@ export class Wall {
   }
 
   draw(g: Painter, H: number) {
+    if (this.tag) {
+      const y = this.label ? this.box.y + this.label.y - this.scroll.x : -99;
+      this.tag.style.transform = `translate(${this.box.x}px, ${y}px)`;
+      this.tag.style.opacity = this.label && y > this.box.y - 10 ? "1" : "0";
+      if (this.label && this.tag.textContent !== this.label.text) this.tag.textContent = this.label.text;
+    }
     if (this.dirty && this.light.length) {
       g.setLight(this.light, store.lib.items.length);
       this.dirty = false;
@@ -591,8 +660,33 @@ export class Wall {
     const a = store.aspect(t.ref);
     const fit: Place = { x, y, u: t.u.x, v: t.v.x, sx: t.s.x / a / h, sy: t.s.x / h };
     g.image(this.outline, fit, t.ref, Math.max(w, h) / t.s.x, { light: this.of(t.ref) ? store.lib.indexOf(t.ref) : -1, alpha: t.a.x * fade });
+    // Yes and no, where there is something to decide. On what is surely the same
+    // only while the pointer is there; a finger has no pointer.
+    if (t.ask && w > 60 && (t.ask === "both" || this.over === t || COARSE)) {
+      const b = this.buttons(t);
+      for (const [at, yes] of [[b.no, false], [b.yes, true]] as const) {
+        if (!at) continue;
+        const [cx, cy] = [at[0] + dx, at[1] + dy];
+        g.fill(circle(cx, cy, b.r + 1), [0, 0, 0], 0.1 * fade);
+        g.fill(circle(cx, cy, b.r), [1, 1, 1], fade);
+        const k = b.r * 0.36;
+        const stroke = (x0: number, y0: number, x1: number, y1: number) => {
+          const l = Math.hypot(x1 - x0, y1 - y0);
+          const nx = ((y1 - y0) / l) * 1.1;
+          const ny = (-(x1 - x0) / l) * 1.1;
+          g.fill([x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny], [0.133, 0.133, 0.133], fade);
+        };
+        if (yes) {
+          stroke(cx - k * 1.15, cy + k * 0.1, cx - k * 0.25, cy + k * 0.95);
+          stroke(cx - k * 0.35, cy + k * 0.95, cx + k * 1.2, cy - k * 0.8);
+        } else {
+          stroke(cx - k, cy - k, cx + k, cy + k);
+          stroke(cx - k, cy + k, cx + k, cy - k);
+        }
+      }
+    }
     if (t.dot.x > 0.01) {
-      const disc = (r: number) => Array.from({ length: 40 }, (_, k) => (k % 2 ? y + h / 2 - 20 + Math.sin(((k - 1) / 40) * 6.2832) * r : x + w / 2 - 20 + Math.cos((k / 40) * 6.2832) * r));
+      const disc = (r: number) => circle(x + w / 2 - 20, y + h / 2 - 20, r);
       g.fill(disc(9 * t.dot.x), [1, 1, 1], fade);
       g.fill(disc(5.6 * t.dot.x), [1, 0.22, 0.36], fade);
     }

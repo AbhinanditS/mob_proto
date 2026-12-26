@@ -59,20 +59,35 @@ The mosaic is a power diagram (`src/app/play/cells.ts`): each frame cuts the pla
 
 Taste at the level of parts. You point at a part of an image, not at the image.
 
-1. Point, and the same thing lights up in every image. With a mouse you can also draw a circle. On a phone, rest your finger to look, and swipe to scroll. The row in the dock has parts that keep coming back in your images. What comes back in the images you like is first.
-2. A click gathers the part: every image moves in on its own match, at the same size. Pale ones are less sure.
-3. Click what is the same, and throw out what is not. The part gets sharper with every answer. A pressed logo becomes "everything pressed into a surface": carved stone, a wax seal, a mark on skin. A click on an example takes it back.
-4. Every part stays on the shelf, with a name that you can change. Up to eight.
-5. With two or more parts, "Both" (or "All") finds the images that have all of them. "Between" makes a path from one part to the next through images that have something of both. A click there starts a new part.
-6. The arrow saves a sheet: each part with its name, its example, the images that have it and its colours.
+The title at the top always says where you are and what you can do.
 
-The parts also steer the Field, and Breed draws with them.
+1. Click a detail you like, or draw a circle around it with a mouse. On a phone, tap it, or rest your finger to see the ring first. The dock has details that keep coming back in your images, as a start. For a moment everything else turns grey, so you see where the detail was found.
+2. The images move in on what was found. What is surely the same is at the top. What may be the same is under "Maybe", with a tick and a cross. The detail gets sharper with every answer. A pressed logo becomes "everything pressed into a surface": carved stone, a wax seal, a mark on skin. Swiping an image away is a shorter way to cross it out.
+3. "Keep" puts it with your details and goes back to the images. The arrow, or Escape, goes back without keeping it. You can keep up to eight, and give each one a name.
+4. With two or more, "Combine" shows the images that have all of them, and below them the ones that come close. "In between" makes a path from one detail to the next through images that have something of both. "Save sheet" makes a picture of each detail with its name, the images that have it and its colours.
+
+Your details also steer the Field, and Breed draws with them.
 
 How it works: the DINOv3 model that already reads the images describes 400 places of each one (`scripts/details.ts`, `public/details.bin`, 2 MB, loaded when it is needed). A part is an arrangement of nine points. It is compared with every place of every image at three sizes (`src/app/play/parts.ts`), which takes about 50 ms for 207 images. A match is sure when it stands out from the usual image, so a rare part gives few images. The parts that come back are found before (`scripts/motifs.ts`).
 
 ### Breed
 
-Eleven small programs draw with your likes: lines, dots, tiles, rings, flow, words, paper, and with the photos themselves weave, discs, joiner and shards (`src/app/play/sketch.ts`). Each sketch has 13 genes. Pick one or more, press Breed, and their children take the other places. The slider goes from Closer to Wilder. Open a sketch and drag on it to bend it. Save it as SVG or PNG, or put it on the table as an image.
+28 small programs draw with your likes.
+
+- Lines: lines, rings, flow, ridges, hatch, contour, threads, scribble.
+- Marks: dots, stipple, pixels, bubbles, words.
+- Shapes: tiles, maze, facets, growth, paper.
+- Photo, with the photos themselves: weave, discs, joiner, shards, slices, sorted, mirror, echo, double, mosaic.
+
+Pick one or more, press Breed, and their children take the other places. The slider goes from Closer to Wilder.
+
+"Same" says what a page has in common. Colours is on from the start: all sketches share one palette, mixed from all your images, one margin and one treatment of the photos. Program gives one program on different images. Image gives different programs on one image.
+
+Open a sketch to change it. Program shows all 28 on this image. Shape has the sliders of the program, the crop and the margin. Colour has palettes from your images. Image changes what it is drawn from. A drag on the sketch moves the first two sliders. "Make a set" draws the same recipe on your other images and on images that are like them.
+
+Save a sketch as PNG, or as SVG when it is drawn, or put it on the table as an image.
+
+The programs are in `src/app/play/marks.ts`, `photos.ts` and `sketch.ts`, the palettes in `tone.ts`, and what is inherited in `breed.ts`.
 
 ## How images are combined
 

@@ -47,7 +47,7 @@ class PlayState {
   likes = new Map<string, number>(); // ref → how much, 0..3
   drops = new Map<string, number>();
   set: (Fader | null)[] = Array.from({ length: Q }, () => null); // moved by hand
-  parts: Part[] = []; // what was pointed at, sharpened by yes and no
+  parts: Part[] = []; // the kept details, and the one that is being looked at
   active: string | null = null; // the part on show in Detail
   look: "wall" | "part" | "both" | "between" = "wall"; // what Detail shows
   lens = 0.13; // size of what is pointed at, as a share of the image height
@@ -91,9 +91,7 @@ class PlayState {
       const here = (q: { ref: string }) => store.lib.indexOf(q.ref) >= 0;
       // Before, a detail was one point.
       const old = (s.details ?? []).map((d): Part => ({ id: uid("q"), name: "", yes: [{ ...d, r: 0.13 }], no: [] }));
-      this.parts = (s.parts ?? old).map((p) => ({ ...p, yes: p.yes.filter(here), no: p.no.filter(here) })).filter((p) => p.yes.length);
-      this.active = this.parts.some((p) => p.id === s.active) ? s.active! : null;
-      this.look = this.active ? "part" : s.look === "both" || s.look === "between" ? (this.parts.length > 1 ? s.look : "wall") : "wall";
+      this.parts = (s.parts ?? old).map((p) => ({ ...p, kept: p.kept ?? true, yes: p.yes.filter(here), no: p.no.filter(here) })).filter((p) => p.yes.length && p.kept);
       this.close = s.close;
       this.lens = s.lens ?? this.lens;
       this.emit();
@@ -127,10 +125,28 @@ class PlayState {
   get part(): Part | undefined {
     return this.parts.find((p) => p.id === this.active);
   }
+  get kept(): Part[] {
+    return this.parts.filter((p) => p.kept);
+  }
+  // The details that are being combined.
+  get mix(): Part[] {
+    const on = this.kept.filter((p) => !p.off);
+    return on.length > 1 ? on : this.kept;
+  }
+  // Look at something. It is only kept when someone says so.
   addPart(s: Spot) {
     const p: Part = { id: uid("q"), name: "", yes: [s], no: [] };
-    this.parts = [...this.parts, p].slice(-MAX_PARTS);
+    this.parts = [...this.kept.slice(-(MAX_PARTS - 1)), p];
     this.show(p.id);
+  }
+  keepPart(id: string) {
+    this.parts = this.parts.map((p) => (p.id === id ? { ...p, kept: true } : p));
+    this.show(null);
+  }
+  // One step back: what was not kept is let go.
+  back() {
+    this.parts = this.kept;
+    this.show(null);
   }
   changePart(id: string, change: Partial<Part>) {
     this.parts = this.parts.map((p) => (p.id === id ? { ...p, ...change } : p));
@@ -138,19 +154,18 @@ class PlayState {
   }
   removePart(id: string) {
     this.parts = this.parts.filter((p) => p.id !== id);
-    if (this.active === id || this.parts.length < 2) this.show(null);
-    else this.emit();
+    this.show(null);
   }
   // One part, the wall, or several parts at once.
   show(what: string | null | "both" | "between") {
     this.active = this.parts.some((p) => p.id === what) ? what : null;
-    this.look = this.active ? "part" : (what === "both" || what === "between") && this.parts.length > 1 ? what : "wall";
+    this.look = this.active ? "part" : (what === "both" || what === "between") && this.kept.length > 1 ? what : "wall";
     this.emit();
   }
-  together = true; // some image has all parts
-  meet(yes: boolean) {
-    if (yes === this.together) return;
-    this.together = yes;
+  together = 0; // how many images have all details
+  meet(n: number) {
+    if (n === this.together) return;
+    this.together = n;
     queueMicrotask(() => this.call());
   }
   // What the search found. It must not start another search.
@@ -202,7 +217,7 @@ class PlayState {
       const o = store.lib.get(ref);
       if (o) v -= 2.6 * s * smooth(0.1, 0.62, dot(it.fused, o.fused));
     }
-    if (this.parts.length) v += 2.2 * (this.matches.get(it.id) ?? 0);
+    if (this.kept.length) v += 2.2 * (this.matches.get(it.id) ?? 0);
     const p = this.placeOf(it.id);
     for (let q = 0; q < Q; q++) {
       const f = faders[q];

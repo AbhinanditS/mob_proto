@@ -1,13 +1,15 @@
 "use client";
 
-// Breed: a litter of sketches drawn by small programs. Pick, breed, repeat.
-// Opened large, a sketch bends under the finger.
+// Breed: a page of sketches drawn by small programs. Pick, breed, repeat. What
+// should stay the same on a page is held in the dock. Opened, a sketch can be
+// changed in every way: its program, its shape, its colours and its images.
 
-import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Stage } from "../engine/stage";
-import { breeding, partOf } from "../play/breed";
-import { CanvasPen, drawMarks, drawPhoto, H, isPhoto, SvgPen, W, type GeneKey, type Sketch, type Source } from "../play/sketch";
+import { alike, breeding, palettesOf, partOf, type Hold } from "../play/breed";
+import { hex } from "../colour";
+import { CanvasPen, COMMON, drawMarks, drawPhoto, FAMILIES, H, isPhoto, nameOfRule, SvgPen, USES, W, type GeneKey, type Sketch, type Source } from "../play/sketch";
 import { play } from "../play/state";
 import { store } from "../store";
 import { TERMS } from "../lexicon";
@@ -17,6 +19,7 @@ import { clamp } from "../types";
 import { useDrag } from "./hooks";
 import { Icon } from "./icons";
 import { SPRING } from "./Morph";
+import { Slide } from "./Slide";
 
 const zero = () => 0;
 function useBreeding() {
@@ -67,7 +70,7 @@ function paint(stage: Stage, s: Sketch, canvas: HTMLCanvasElement, w: number) {
   const form = sourceOf(stage, s.form);
   const tint = sourceOf(stage, s.tint);
   const other = sourceOf(stage, s.other);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: isPhoto(s.rule) });
   if (!form || !tint || !other || !ctx) return;
   const k = w / W;
   const cw = Math.round(w);
@@ -76,19 +79,44 @@ function paint(stage: Stage, s: Sketch, canvas: HTMLCanvasElement, w: number) {
     canvas.width = cw;
     canvas.height = ch;
   }
+  ctx.save();
   ctx.setTransform(k, 0, 0, k, 0, 0);
-  if (isPhoto(s.rule)) drawPhoto(ctx, s, form, other, tint);
+  if (isPhoto(s.rule)) drawPhoto(ctx, s, form, other, tint, s.rule === "mosaic" ? stage.crowd() : null);
   else drawMarks(new CanvasPen(ctx, k), s, form, tint);
+  ctx.restore();
 }
 
 const needs = (s: Sketch) => (isPhoto(s.rule) ? [s.form, s.other] : []).map((k) => photo(partOf(k).ref));
 
+// Sketches are drawn a few at a time, so that a page of them never stops the
+// screen.
+const queue = new Map<object, () => void>();
+let running = false;
+function later(key: object, fn: () => void) {
+  queue.set(key, fn);
+  if (running) return;
+  running = true;
+  const run = () => {
+    const from = performance.now();
+    for (const [k, f] of queue) {
+      queue.delete(k);
+      f();
+      if (performance.now() - from > 12) break;
+    }
+    if (queue.size) requestAnimationFrame(run);
+    else running = false;
+  };
+  requestAnimationFrame(run);
+}
+
 const Drawing = React.memo(function Drawing({ stage, sketch, live }: { stage: Stage; sketch: Sketch; live?: boolean }) {
   const el = useRef<HTMLCanvasElement>(null);
+  const key = useRef({});
   const [there, setThere] = useState(false);
   useEffect(() => {
     let on = true;
     let raf = 0;
+    const me = key.current;
     const go = () => {
       const c = el.current;
       if (!on || !c) return;
@@ -96,10 +124,11 @@ const Drawing = React.memo(function Drawing({ stage, sketch, live }: { stage: St
       setThere(true);
     };
     if (live) raf = requestAnimationFrame(go);
-    else void Promise.all(needs(sketch)).then(() => (raf = requestAnimationFrame(go)));
+    else void Promise.all(needs(sketch)).then(() => on && later(me, go));
     return () => {
       on = false;
       cancelAnimationFrame(raf);
+      queue.delete(me);
     };
   }, [stage, sketch, live]);
   return <canvas ref={el} style={{ opacity: there ? 1 : 0 }} />;
@@ -156,35 +185,37 @@ export function Breed({ stage }: { stage: Stage }) {
                   </motion.button>
                 </AnimatePresence>
                 <AnimatePresence>{on && <motion.i className="tick" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={SPRING}><Icon.check /></motion.i>}</AnimatePresence>
-                <button className="open" aria-label="Open" onClick={() => { breeding.large = s.id; breeding.emit(); }}><Icon.expand /></button>
+                <span className="rule">{nameOfRule(s.rule)}</span>
+                <button className="open" aria-label={`Change this ${nameOfRule(s.rule)} sketch`} onClick={() => { breeding.large = s.id; breeding.emit(); }}><Icon.tune /></button>
               </div>
             );
           })}
         </div>
       )}
     </div>
-    <AnimatePresence>{big && <Large key="large" stage={stage} sketch={big} />}</AnimatePresence>
+    <AnimatePresence>{big && <Studio key="studio" stage={stage} sketch={big} />}</AnimatePresence>
     </>
   );
 }
 
-// What a finger changes: left and right the grain, up and down the strength.
-const BEND: Record<string, [GeneKey, GeneKey]> = {
-  lines: ["angle", "wave"], dots: ["angle", "grain"], tiles: ["grain", "weight"], rings: ["wave", "grain"], flow: ["angle", "wave"], words: ["grain", "weight"], paper: ["weight", "round"],
-  weave: ["shift", "grain"], discs: ["shift", "weight"], joiner: ["shift", "wave"], shards: ["shift", "grain"],
-};
+// ---- one sketch, open to every change -----------------------------------------------------
 
-function Large({ stage, sketch: s }: { stage: Stage; sketch: Sketch }) {
+const TABS = ["Program", "Shape", "Colour", "Image"] as const;
+type Tab = (typeof TABS)[number];
+
+function Studio({ stage, sketch: s }: { stage: Stage; sketch: Sketch }) {
   const b = useBreeding();
+  const [tab, setTab] = useState<Tab>("Program");
   const from = useRef(s.n);
   const box = useRef<HTMLDivElement>(null);
-  const [kx, ky] = BEND[s.rule];
+  // Dragging on the sketch changes the first two things its program can do.
+  const [kx, ky] = Object.keys(USES[s.rule]) as GeneKey[];
   const drag = useDrag({
     start: () => void (from.current = s.n),
     move: (d) => {
       if (!d.moved || !box.current) return;
       const w = box.current.clientWidth;
-      breeding.bend(s.id, { [kx]: clamp(from.current[kx] + d.dx / w), [ky]: clamp(from.current[ky] - d.dy / w) });
+      breeding.edit(s.id, { n: { [kx]: clamp(from.current[kx] + d.dx / w), [ky]: clamp(from.current[ky] - d.dy / w) } });
     },
   });
   const close = () => {
@@ -201,7 +232,8 @@ function Large({ stage, sketch: s }: { stage: Stage; sketch: Sketch }) {
       if (e.key === "Escape") {
         e.stopImmediatePropagation();
         close();
-      } else if (e.key === "ArrowRight") step(1);
+      } else if ((e.target as HTMLElement).closest("[role=slider]")) return;
+      else if (e.key === "ArrowRight") step(1);
       else if (e.key === "ArrowLeft") step(-1);
     };
     window.addEventListener("keydown", key, true);
@@ -237,53 +269,165 @@ function Large({ stage, sketch: s }: { stage: Stage; sketch: Sketch }) {
   };
   const on = b.picks.includes(s.id);
   return (
-    <motion.div className="large" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.12 } }} onClick={close}>
-      <motion.div className="bend" ref={box} {...drag} onClick={(e) => e.stopPropagation()} initial={{ scale: 0.92 }} animate={{ scale: 1 }} transition={SPRING}>
-        <Drawing stage={stage} sketch={s} live={!isPhoto(s.rule) || loaded.has(partOf(s.form).ref)} />
-      </motion.div>
-      <div className="row" onClick={(e) => e.stopPropagation()}>
-        <button className="go black" onClick={() => breeding.pick(s.id)}>{on && <Icon.check />}{on ? "Picked" : "Pick"}</button>
-        <button className="seg-button" onClick={keep}>To the table</button>
-        {!isPhoto(s.rule) && <button className="seg-button" onClick={() => save("svg")}>SVG</button>}
-        <button className="seg-button" onClick={() => save("png")}>PNG</button>
+    <motion.div className="studio" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.12 } }}>
+      <button className="round float studio-close" aria-label="Back to the page" onClick={close}><Icon.close /></button>
+      <div className="studio-view">
+        <motion.div className="bend" ref={box} {...drag} initial={{ scale: 0.94 }} animate={{ scale: 1 }} transition={SPRING}>
+          <Drawing stage={stage} sketch={s} live={!isPhoto(s.rule) || needs(s).length === 0 || [s.form, s.other].every((k) => loaded.has(partOf(k).ref))} />
+        </motion.div>
+      </div>
+      <div className="studio-side">
+        <div className="tabs" role="tablist">
+          {TABS.map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
+              {tab === t && <motion.i layoutId="studio-tab" transition={SPRING} />}
+              <span>{t}</span>
+            </button>
+          ))}
+        </div>
+        <div className="studio-body" key={tab}>
+          {tab === "Program" ? <Programs stage={stage} s={s} /> : tab === "Shape" ? <Shape s={s} /> : tab === "Colour" ? <Colours s={s} /> : <Images s={s} />}
+        </div>
+        <div className="studio-end">
+          <button className="go black" onClick={() => breeding.pick(s.id)}>{on && <Icon.check />}{on ? "Picked" : "Pick"}</button>
+          <button className="seg-button" onClick={() => breeding.set(s.id)}>Make a set</button>
+          <span>
+            <button className="seg-button" onClick={keep} aria-label="Put it on the table"><Icon.table /></button>
+            {!isPhoto(s.rule) && <button className="seg-button" onClick={() => save("svg")}>SVG</button>}
+            <button className="seg-button" onClick={() => save("png")}>PNG</button>
+          </span>
+        </div>
       </div>
     </motion.div>
   );
 }
 
+// Every program on this very image, with these colours.
+function Programs({ stage, s }: { stage: Stage; s: Sketch }) {
+  // The small pictures follow the image and the colours, not every slider.
+  const look = JSON.stringify([s.form, s.other, s.tint, s.inks, s.n.tone, s.n.margin]);
+  const list = useMemo(() => {
+    const base = { ...s, n: { ...s.n } };
+    return FAMILIES.map((f) => ({ name: f.name, items: f.rules.map((rule): Sketch => ({ ...base, id: `t-${rule}`, rule, n: { ...base.n, grain: base.n.grain * 0.7 } })) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [look]);
+  return (
+    <>
+      {list.map((f) => (
+        <section key={f.name}>
+          <h3>{f.name}</h3>
+          <div className="programs">
+            {f.items.map((q) => (
+              <button key={q.rule} aria-pressed={s.rule === q.rule} onClick={() => breeding.edit(s.id, { rule: q.rule })}>
+                <i><Drawing stage={stage} sketch={q} /></i>
+                <span>{nameOfRule(q.rule)}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function Shape({ s }: { s: Sketch }) {
+  const row = (names: Partial<Record<GeneKey, string>>) => (Object.entries(names) as [GeneKey, string][]).map(([k, name]) => <Slide key={k} label={name} value={s.n[k]} set={(v) => breeding.edit(s.id, { n: { [k]: v } })} />);
+  return (
+    <>
+      <section>
+        <h3>{nameOfRule(s.rule)}</h3>
+        <div className="slides">{row(USES[s.rule])}</div>
+      </section>
+      <section>
+        <h3>Picture</h3>
+        <div className="slides">{row({ ...COMMON, ...(isPhoto(s.rule) ? {} : { cutout: "Cut out" }) })}</div>
+      </section>
+      <button className="seg-button wide" onClick={() => breeding.edit(s.id, { seed: Math.random() })}><Icon.again />Shuffle the details</button>
+    </>
+  );
+}
+
+function Colours({ s }: { s: Sketch }) {
+  const b = useBreeding();
+  const list = useMemo(() => palettesOf([...new Set([...b.pool, s.form, s.other])]), [b.pool, s.form, s.other]);
+  const now = JSON.stringify(s.inks);
+  return (
+    <>
+      <section>
+        <h3>From your images</h3>
+        <div className="inks">
+          {list.map((p) => (
+            <button key={p.key} aria-pressed={JSON.stringify(p.inks) === now} aria-label="Colours" onClick={() => breeding.edit(s.id, { inks: p.inks })} style={{ background: hex(p.inks.ground) }}>
+              {[p.inks.ink, p.inks.accent, p.inks.mid].map((c, i) => <i key={i} style={{ background: hex(c) }} />)}
+            </button>
+          ))}
+        </div>
+      </section>
+      {s.inks && (
+        <section>
+          <h3>Change places</h3>
+          <div className="row">
+            <button className="seg-button" onClick={() => breeding.edit(s.id, { inks: { ...s.inks!, ground: s.inks!.ink, ink: s.inks!.ground } })}>Paper and ink</button>
+            <button className="seg-button" onClick={() => breeding.edit(s.id, { inks: { ...s.inks!, ink: s.inks!.accent, accent: s.inks!.ink } })}>Ink and accent</button>
+          </div>
+        </section>
+      )}
+      {isPhoto(s.rule) && <Slide label={s.n.tone > 0.5 ? "In these inks" : "As photographed"} value={s.n.tone} set={(v) => breeding.edit(s.id, { n: { tone: v } })} />}
+      <button className="check" role="switch" aria-checked={b.hold.colour} onClick={() => breeding.keep("colour")}><i>{b.hold.colour && <Icon.check />}</i>Same colours on the whole page</button>
+    </>
+  );
+}
+
+function Images({ s }: { s: Sketch }) {
+  const b = useBreeding();
+  const more = useMemo(() => alike(b.pool, 12), [b.pool]);
+  const row = (k: "form" | "other") => (
+    <div className="thumbs">
+      {[...new Set([s[k], ...b.pool, ...more])].map((key) => {
+        const it = store.lib.get(partOf(key).ref);
+        return it ? <button key={key} aria-pressed={s[k] === key} aria-label="Use this image" onClick={() => breeding.edit(s.id, { [k]: key })}><img src={it.thumb} alt="" draggable={false} /></button> : null;
+      })}
+    </div>
+  );
+  return (
+    <>
+      <section>
+        <h3>Drawn from</h3>
+        {row("form")}
+      </section>
+      {isPhoto(s.rule) && s.rule !== "sorted" && s.rule !== "mosaic" && (
+        <section>
+          <h3>Second image</h3>
+          {row("other")}
+        </section>
+      )}
+    </>
+  );
+}
+
+// ---- the dock ---------------------------------------------------------------------------------
+
+const HOLDS: { k: keyof Hold; name: string }[] = [{ k: "colour", name: "Colours" }, { k: "program", name: "Program" }, { k: "image", name: "Image" }];
+
 export function BreedDock() {
   const b = useBreeding();
-  const el = useRef<HTMLDivElement>(null);
-  const set = (x: number) => {
-    const r = el.current!.getBoundingClientRect();
-    breeding.far = clamp((x - r.left - 24) / (r.width - 48));
-    breeding.emit();
-  };
-  const drag = useDrag({ start: (d) => set(d.x), move: (d) => set(d.x) });
-  const n = b.litters.length;
   return (
     <div className="play-dock breed-dock">
       <div className="play-line">
         <div className="pool">
-          {b.pool.slice(0, 7).map((k) => {
+          {b.pool.slice(0, 6).map((k) => {
             const it = store.lib.get(partOf(k).ref);
             return it ? <img key={k} src={it.thumb} alt="" draggable={false} /> : null;
           })}
         </div>
-        <button className="round plain" aria-label="One step back" disabled={n < 2} onClick={() => breeding.back()}><Icon.undo /></button>
+        <button className="round plain" aria-label="One step back" disabled={b.litters.length < 2} onClick={() => breeding.back()}><Icon.undo /></button>
       </div>
-      <div className="row">
-        <div className="dial" ref={el} {...drag} role="slider" tabIndex={0} aria-label="How different the next ones are" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(b.far * 100)}
-          onKeyDown={(e) => {
-            const d = e.key === "ArrowRight" ? 0.06 : e.key === "ArrowLeft" ? -0.06 : 0;
-            if (d) { breeding.far = clamp(b.far + d); breeding.emit(); }
-          }}
-        >
-          <div className="dial-fill" style={{ width: `calc(${b.far * 100}% + ${48 - b.far * 48}px)` }}><i /></div>
-          <span className="dial-name">{b.far < 0.3 ? "Closer" : b.far < 0.65 ? "Related" : "Wilder"}</span>
-        </div>
-        <button className="go" onClick={() => breeding.next()}>{b.picks.length ? "Breed" : "New"}</button>
+      <div className="holds" role="group" aria-label="Keep the same">
+        <span>Same</span>
+        {HOLDS.map((h) => <button key={h.k} aria-pressed={b.hold[h.k]} onClick={() => breeding.keep(h.k)}>{h.name}</button>)}
       </div>
+      <Slide className="far" label={b.far < 0.3 ? "Closer" : b.far < 0.65 ? "Related" : "Wilder"} value={b.far} set={(v) => { breeding.far = v; breeding.emit(); }} />
+      <button className="go" onClick={() => breeding.next()}>{b.picks.length ? `Breed ${b.picks.length}` : "New page"}</button>
     </div>
   );
 }

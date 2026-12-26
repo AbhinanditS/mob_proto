@@ -23,6 +23,7 @@ export const Icon = {
   expand: () => <Svg><path d="M13.5 4.5h6v6M10.5 19.5h-6v-6M19.5 4.5l-6.3 6.3M4.5 19.5l6.3-6.3" /></Svg>,
   similar: () => <Svg><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none" /><path d="M7 7a7 7 0 000 10M17 7a7 7 0 010 10M4.2 4.4a11 11 0 000 15.2M19.8 4.4a11 11 0 010 15.2" /></Svg>,
   table: () => <Svg><rect x="4.5" y="4.5" width="15" height="15" rx="4" /><path d="M12 8.5v7M8.5 12h7" /></Svg>,
+  tune: () => <Svg><path d="M4.5 8h8M17.5 8h2M4.5 16h2M11.5 16h8" /><circle cx="15" cy="8" r="2.4" /><circle cx="9" cy="16" r="2.4" /></Svg>,
   check: () => <Svg><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>,
   again: () => <Svg><path d="M19 8.5A8 8 0 104.3 14" /><path d="M19.5 4v4.8h-4.8" /></Svg>,
   vary: () => (

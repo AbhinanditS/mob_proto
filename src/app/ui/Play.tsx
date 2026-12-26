@@ -20,6 +20,7 @@ import { Breed, BreedDock } from "./Breed";
 import { useDrag } from "./hooks";
 import { Icon } from "./icons";
 import { MorphText, SPRING } from "./Morph";
+import { Slide } from "./Slide";
 
 const zero = () => 0;
 export function usePlay() {
@@ -61,22 +62,25 @@ export function PlayView({ stage, mode }: { stage: Stage; mode: Mode }) {
         ))}
       </div>
       {mode === "breed" && <Breed stage={stage} />}
-      <Hint key={mode} mode={mode} inset={mode === "breed" ? 150 : wide ? (mode === "field" ? 124 : 96) : mode === "field" ? 226 : 212} />
+      {mode === "detail" && (
+        <>
+          <DetailHead stage={stage} />
+          <h3 className="wall-tag" ref={(el) => void (stage.player.wall.tag = el)} />
+        </>
+      )}
+      {mode !== "detail" && <Hint key={mode} mode={mode} inset={mode === "breed" ? (wide ? 104 : 196) : wide ? 124 : 226} />}
     </>
   );
 }
 
-// One line until the first move, and in Detail one more until the first answer.
+// One line until the first move.
 function Hint({ mode, inset }: { mode: Mode; inset: number }) {
   const p = usePlay();
   const b = breeding;
   useSyncExternalStore(b.subscribe, b.snapshot, zero);
-  const answered = p.parts.length > 1 || p.parts.some((q) => q.yes.length > 1 || q.no.length > 0);
-  const text =
-    mode === "field" ? (p.likes.size + p.drops.size > 0 || p.set.some(Boolean) ? "" : "Hold what you like. Throw out what you don't.")
-    : mode === "breed" ? (b.picks.length > 0 || b.litters.length > 1 ? "" : "Pick one or more, then breed.")
-    : p.look === "wall" ? (p.parts.length ? "" : "Point at a part you like, or start from one below.")
-    : answered ? "" : `${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click"} what is the same. Throw out what is not.`;
+  const text = mode === "field"
+    ? (p.likes.size + p.drops.size > 0 || p.set.some(Boolean) ? "" : "Hold what you like. Throw out what you don't.")
+    : (b.picks.length > 0 || b.litters.length > 1 ? "" : "Pick what you like, then breed. Open one to change it.");
   // The words stay while the line goes away.
   const last = useRef(text);
   if (text) last.current = text;
@@ -172,69 +176,108 @@ function FaderRow({ q, a, b }: { q: number; a: string; b: string }) {
   );
 }
 
-// The parts on the shelf, and under it what fits the moment: parts to start
-// from, or the part on show with its name.
-function DetailDock({ stage }: { stage: Stage | null }) {
+// ---- Detail: one step at a time -----------------------------------------------------------
+
+const tapOrClick = () => (matchMedia("(pointer: coarse)").matches ? "Tap" : "Click");
+
+// Always says where you are and what you can do.
+function DetailHead({ stage }: { stage: Stage }) {
   const p = usePlay();
   const now = p.part;
-  const about = now && p.about.get(now.id);
-  const several = p.look === "both" || p.look === "between";
-  const wall = p.look === "wall";
+  const n = now ? (p.about.get(now.id)?.count ?? 0) : 0;
+  const mix = p.mix.length;
+  const [title, line] = now
+    ? [n > 1 ? `Found in ${n} images` : "Only in this image", "Tick what is the same. Cross out what is not."]
+    : p.look === "both"
+      ? [p.together ? `${p.together} ${p.together === 1 ? "image has" : "images have"} ${mix > 2 ? `all ${mix}` : "both"}` : `No image has ${mix > 2 ? "them all" : "both"}`, p.together ? "Your details, together in one image." : "These come closest."]
+      : p.look === "between"
+        ? ["From one to the other", "Each step is a little closer to the next detail."]
+        : [`${tapOrClick()} a detail you like`, "River finds the same detail in your other images."];
   return (
-    <div className="play-dock detail-dock">
-      <div className="play-line">
-        <div className="shelf">
-          {p.parts.map((q) => (
-            <motion.button key={q.id} layout initial={{ scale: 0 }} animate={{ scale: 1 }} transition={SPRING} aria-pressed={q.id === p.active} aria-label={q.name || p.about.get(q.id)?.name || "Part"} onClick={() => p.show(q.id === p.active ? null : q.id)}>
-              <Crop id={q.yes[0].ref} x={q.yes[0].x} y={q.yes[0].y} r={q.yes[0].r} />
-            </motion.button>
-          ))}
-          <button className="add" aria-label="Another part" aria-pressed={wall} disabled={wall} onClick={() => p.show(null)}><Icon.plus /></button>
-        </div>
-        {p.parts.length > 1 && (
-          <div className="pairs">
-            <button aria-pressed={p.look === "both"} onClick={() => p.show(p.look === "both" ? null : "both")}>{p.parts.length > 2 ? "All" : "Both"}</button>
-            <button aria-pressed={p.look === "between"} onClick={() => p.show(p.look === "between" ? null : "between")}>Between</button>
-          </div>
-        )}
+    <div className="detail-head" style={{ top: stage.safeTop + 66 }}>
+      {p.look !== "wall" && <button className="round float" aria-label="Back to all images" onClick={() => p.back()}><Icon.back /></button>}
+      <div>
+        <h2>{title}</h2>
+        <p>{line}</p>
       </div>
-      {wall ? <Motifs stage={stage} /> : (
-        <div className="play-line named">
-          {now ? (
-            <>
-              <input
-                key={now.id} defaultValue={now.name} placeholder={about?.name || "Name this part"} maxLength={40} aria-label="Name of this part" spellCheck={false} enterKeyHint="done"
-                onBlur={(e) => e.target.value.trim() !== now.name && p.changePart(now.id, { name: e.target.value.trim() })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-              />
-              <span>{about ? `${about.count} images` : ""}</span>
-              <button className="round plain" aria-label="Remove this part" onClick={() => p.removePart(now.id)}><Icon.bin /></button>
-            </>
-          ) : <p>{several && (p.look === "between" ? "From one part to the next" : p.together ? "Images that have them all" : "None has them all. These come closest.")}</p>}
-          <button className="round plain" aria-label="Save a sheet of the parts" onClick={() => stage && void saveSheet(stage.player.wall)}><Icon.take /></button>
-        </div>
-      )}
-      {wall ? <Slide label="Size" value={(p.lens - 0.04) / 0.36} set={(v) => { p.lens = 0.04 + v * 0.36; p.emit(); }} /> : <Slide label="Closer" value={p.close} set={(v) => { p.close = v; p.emit(); }} />}
     </div>
   );
 }
 
-function Slide({ label, value, set }: { label: string; value: number; set: (v: number) => void }) {
-  const el = useRef<HTMLDivElement>(null);
-  const at = (x: number) => {
-    const r = el.current!.getBoundingClientRect();
-    set(clamp((x - r.left - 22) / (r.width - 44)));
-  };
-  const drag = useDrag({ start: (d) => at(d.x), move: (d) => at(d.x) });
+function DetailDock({ stage }: { stage: Stage | null }) {
+  const p = usePlay();
+  if (p.part) return <Finding key={p.part.id} />;
+  return p.look === "wall" ? <Starting stage={stage} /> : <Combining stage={stage} />;
+}
+
+// All images are on show: the details that are kept, and some to start from.
+function Starting({ stage }: { stage: Stage | null }) {
+  const p = usePlay();
+  const kept = p.kept;
   return (
-    <div
-      className="dial small" ref={el} {...drag} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)}
-      onKeyDown={(e) => {
-        const d = e.key === "ArrowRight" ? 0.06 : e.key === "ArrowLeft" ? -0.06 : 0;
-        if (d) set(clamp(value + d));
-      }}
-    >
-      <div className="dial-fill" style={{ width: `calc(${value * 100}% + ${44 - value * 44}px)` }}><i /></div>
-      <span className="dial-name">{label}</span>
+    <div className="play-dock detail-dock">
+      {kept.length > 0 && (
+        <div className="play-line own">
+          <h3>Your details</h3>
+          <div className="shelf">
+            {kept.map((q) => (
+              <motion.button key={q.id} layout initial={{ scale: 0 }} animate={{ scale: 1 }} transition={SPRING} aria-label={q.name || p.about.get(q.id)?.name || "Detail"} onClick={() => p.show(q.id)}>
+                <Crop id={q.yes[0].ref} x={q.yes[0].x} y={q.yes[0].y} r={q.yes[0].r} />
+              </motion.button>
+            ))}
+          </div>
+          {kept.length > 1 ? <button className="go black" onClick={() => p.show("both")}>Combine</button> : <em>Keep one more to combine</em>}
+        </div>
+      )}
+      <div className="play-line start">
+        <h3>{kept.length ? "Or take one of these" : "Or start with one of these"}</h3>
+        <Motifs stage={stage} />
+      </div>
+    </div>
+  );
+}
+
+// One detail and where it was found.
+function Finding() {
+  const p = usePlay();
+  const now = p.part!;
+  const name = p.about.get(now.id)?.name;
+  return (
+    <div className="play-dock detail-dock finding">
+      <div className="play-line named">
+        <Crop id={now.yes[0].ref} x={now.yes[0].x} y={now.yes[0].y} r={now.yes[0].r} />
+        <input
+          defaultValue={now.name} placeholder={name || "Give it a name"} maxLength={40} aria-label="Name of this detail" spellCheck={false} enterKeyHint="done"
+          onBlur={(e) => e.target.value.trim() !== now.name && p.changePart(now.id, { name: e.target.value.trim() })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+      </div>
+      <Slide label="Zoom in" value={p.close} set={(v) => { p.close = v; p.emit(); }} />
+      {now.kept ? <button className="go black" onClick={() => p.removePart(now.id)}><Icon.bin />Remove</button> : <button className="go" onClick={() => p.keepPart(now.id)}>Keep</button>}
+    </div>
+  );
+}
+
+// Two or more details at once.
+function Combining({ stage }: { stage: Stage | null }) {
+  const p = usePlay();
+  const mix = p.mix;
+  return (
+    <div className="play-dock detail-dock combining">
+      <div className="shelf">
+        {p.kept.map((q) => {
+          const on = mix.includes(q);
+          return (
+            <button key={q.id} aria-pressed={on} aria-label={q.name || p.about.get(q.id)?.name || "Detail"} disabled={on && mix.length < 3} onClick={() => p.changePart(q.id, { off: on })}>
+              <Crop id={q.yes[0].ref} x={q.yes[0].x} y={q.yes[0].y} r={q.yes[0].r} />
+            </button>
+          );
+        })}
+      </div>
+      <div className="pairs">
+        <button aria-pressed={p.look === "both"} onClick={() => p.show("both")}>{mix.length > 2 ? "Has all" : "Has both"}</button>
+        <button aria-pressed={p.look === "between"} onClick={() => p.show("between")}>In between</button>
+      </div>
+      <button className="go black" onClick={() => stage && void saveSheet(stage.player.wall)}><Icon.take />Save sheet</button>
     </div>
   );
 }
@@ -251,7 +294,7 @@ function Motifs({ stage }: { stage: Stage | null }) {
       {list.map((m) => {
         const ref = store.lib.items[m.i]?.id;
         return ref ? (
-          <button key={m.i} aria-label={`A part in ${m.in.length} images`} onClick={() => stage?.player.wall.start({ ref, x: m.x, y: m.y, r: m.r })}><Crop id={ref} x={m.x} y={m.y} r={m.r} /></button>
+          <button key={m.i} aria-label={`A part in ${m.in.length} images`} onClick={() => stage?.player.wall.start({ ref, x: m.x, y: m.y, r: m.r }, true)}><Crop id={ref} x={m.x} y={m.y} r={m.r} /></button>
         ) : null;
       })}
     </div>

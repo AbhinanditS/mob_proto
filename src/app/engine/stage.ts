@@ -256,6 +256,7 @@ export class Stage {
   }
 
   pixels = (id: string) => this.tex.pixels(id);
+  crowd = () => this.tex.crowd();
 
   dispose() {
     this.dead = true;
