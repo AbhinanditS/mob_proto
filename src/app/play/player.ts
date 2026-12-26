@@ -6,6 +6,7 @@ import type { Textures } from "../engine/textures";
 import { session } from "../session";
 import { Field } from "./field";
 import { Painter, type RGB } from "./paint";
+import { store } from "../store";
 import { play } from "./state";
 import { Wall } from "./wall";
 
@@ -39,9 +40,10 @@ export class Player {
     return this.on === "field" ? this.field : this.wall;
   }
 
-  down(x: number, y: number) {
+  down(x: number, y: number, mouse: boolean) {
     this.moved = performance.now();
-    this.cur().down(x, y);
+    if (this.on === "field") this.field.down(x, y);
+    else this.wall.down(x, y, mouse);
     this.wake();
   }
   move(x: number, y: number) {
@@ -66,9 +68,9 @@ export class Player {
   }
   hover(x: number, y: number): boolean {
     if (this.on === "field") return !!this.field.hit(x, y);
-    this.wall.hover(x, y);
+    const on = this.wall.hover(x, y);
     this.wake();
-    return !!this.wall.looking;
+    return on;
   }
   leave() {
     this.wall.leave();
@@ -83,16 +85,19 @@ export class Player {
     const m = this.on;
     if (m !== this.mode) {
       this.mode = m;
-      if (m === "detail") void this.wall.load(this.wake);
+      if (m === "detail" || (m && play.parts.length)) void this.wall.load(this.wake);
     }
     if (!m) return false;
+    // Images that were added or read since are a change too.
+    const rev = play.doc * 1000 + (store.lib.rev % 1000);
     const pad = W < 600 ? 8 : 20;
     if (m === "field") {
       this.field.resize({ x: pad, y: top, w: W - pad * 2, h: Math.max(120, H - top - bottom) });
-      return this.field.step(dt, play.snapshot());
+      this.wall.study();
+      return this.field.step(dt, rev);
     }
     this.wall.resize({ x: pad, y: top, w: W - pad * 2, h: Math.max(120, H - top - bottom) });
-    return this.wall.step(dt, play.snapshot());
+    return this.wall.step(dt, rev);
   }
 
   draw(w: number, h: number, dpr: number, H: number) {

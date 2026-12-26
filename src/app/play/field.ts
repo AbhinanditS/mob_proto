@@ -10,7 +10,6 @@ import { clamp } from "../types";
 import { inside, relax, site, soften, type Box, type Site } from "./cells";
 import type { Painter } from "./paint";
 import { play } from "./state";
-import { Q } from "../measure";
 
 interface Stone extends Site {
   ref: string;
@@ -62,9 +61,9 @@ export class Field {
   private plan() {
     const lib = store.lib;
     const items = lib.items;
-    const faders = Array.from({ length: Q }, (_, q) => play.fader(q));
+    const faders = play.faders();
     const score = items.map((_, i) => play.score(i, faders));
-    const evidence = [...play.likes.values()].reduce((a, b) => a + Math.min(b, 1.5), 0) + play.drops.size * 0.3 + play.set.filter(Boolean).length * 0.7 + (play.matches.size ? play.details.length * 0.8 : 0);
+    const evidence = [...play.likes.values()].reduce((a, b) => a + Math.min(b, 1.5), 0) + play.drops.size * 0.3 + play.set.filter(Boolean).length * 0.7 + (play.matches.size ? Math.min(2, play.parts.length) * 0.8 : 0);
     const n = Math.max(9, Math.min(items.length, Math.round(this.count / (1 + 0.26 * evidence))));
     const here = new Set(this.stones.filter((s) => !s.gone).map((s) => s.ref));
     let chosen: number[];

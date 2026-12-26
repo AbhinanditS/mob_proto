@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { before, describe, it } from "node:test";
 import sharp from "sharp";
-import { DETAIL_DIM, PARTS, pack, project, readBasis } from "../src/lib/details";
+import motifs from "../src/data/motifs.json";
+import { DETAIL_DIM, DETAIL_GRID, PARTS, pack, project, readBasis } from "../src/lib/details";
 import { readColours } from "../src/app/colour";
 import { TERMS } from "../src/app/lexicon";
 import { readLook } from "../src/app/look";
@@ -12,6 +13,7 @@ import { measure, places, Q } from "../src/app/measure";
 import { cut, inside, relax, site, soften, type Site } from "../src/app/play/cells";
 import { firstLitter, litter, partOf, spot } from "../src/app/play/breed";
 import { DRAWN, drawMarks, GENES, inksOf, isPhoto, RULES, SvgPen, type Source } from "../src/app/play/sketch";
+import { bestIn, compare, type Board } from "../src/app/play/parts";
 import { OPEN, play, rangeOf } from "../src/app/play/state";
 import { Wall } from "../src/app/play/wall";
 import { store } from "../src/app/store";
@@ -128,33 +130,120 @@ describe("taste", () => {
   });
 });
 
-describe("details", () => {
+describe("parts", () => {
   const wall = new Wall();
+  let board: Board;
   before(async () => {
     const real = globalThis.fetch;
     globalThis.fetch = (async (u: string) => new Response(fs.readFileSync(`public${u}`))) as typeof fetch;
     await wall.load(() => {});
     globalThis.fetch = real;
+    board = (wall as unknown as { board: () => Board }).board();
+    wall.resize({ x: 0, y: 0, w: 1200, h: 700 });
   });
-  const top = (n: number) => {
-    const m = (wall as unknown as { match: Map<string, { score: number }> }).match;
-    return [...m].sort((a, b) => b[1].score - a[1].score).slice(0, n).map(([k]) => k.slice(0, 3));
+  const top = (n: string, x: number, y: number, r: number, count: number) => {
+    const f = compare({ ref: id(n), x, y, r }, board)!;
+    return items.map((it, i) => ({ n: it.id.slice(0, 3), s: bestIn(f, i, r).score })).filter((m) => m.n !== n).sort((a, b) => b.s - a.s).slice(0, count).map((m) => m.n);
   };
-  it("an eye finds the other eyes", () => {
-    wall.compare([{ ref: id("157"), x: 0.45, y: 0.42 }], true);
-    const t = top(6);
-    assert.equal(t[0], "157");
-    for (const n of ["049", "153", "048"]) assert.ok(t.includes(n), `${n} in ${t}`);
+  const run = () => wall.step(1 / 60, play.doc);
+  const shown = () => (wall as unknown as { tiles: { ref: string; w: { to: number }; x: { to: number }; y: { to: number } }[] }).tiles.filter((t) => t.w.to > 1);
+
+  it("an eye finds the other eyes, a pressed logo finds pressed marks, a ring finds rings", () => {
+    assert.deepEqual(top("157", 0.45, 0.42, 0.14, 3).sort(), ["048", "049", "153"]);
+    const pressed = top("006", 0.5, 0.5, 0.1, 10);
+    assert.ok(["156", "031", "192", "131", "161", "151", "155"].filter((n) => pressed.includes(n)).length >= 6, pressed.join());
+    assert.ok(top("151", 0.5, 0.45, 0.2, 4).includes("018"));
   });
-  it("two details look for images that have both", () => {
-    wall.compare([{ ref: id("006"), x: 0.5, y: 0.5 }], true);
-    const one = top(8);
-    wall.compare([{ ref: id("006"), x: 0.5, y: 0.5 }, { ref: id("031"), x: 0.1, y: 0.1 }], true);
-    assert.notDeepEqual(top(8), one);
-    assert.ok(play.matches.size > 200);
+  it("finds the same arrangement at another size, and says which", () => {
+    const G = DETAIL_GRID;
+    // Nine soft spots around a middle, `step` apart.
+    const image = (cx: number, cy: number, step: number) => {
+      const b = new Int8Array(PARTS * DETAIL_DIM);
+      for (let y = 0; y < G; y++) {
+        for (let x = 0; x < G; x++) {
+          const v = Array.from({ length: DETAIL_DIM }, (_, k) => (k > 8 ? (k === 9 ? 0.25 : 0) : Math.exp(-3 * (((x - cx) / step - ((k % 3) - 1)) ** 2 + ((y - cy) / step - (Math.floor(k / 3) - 1)) ** 2))));
+          const n = Math.hypot(...v);
+          b.set(v.map((q) => Math.round((q / n) * 127)), (y * G + x) * DETAIL_DIM);
+        }
+      }
+      return b;
+    };
+    const two: Board = { ids: ["a", "b"], aspect: [1, 1], bytes: [image(10, 10, 2), image(6, 12, 3.2)] };
+    const r = 2 / G / 0.62;
+    const f = compare({ ref: "a", x: 10.5 / G, y: 10.5 / G, r }, two)!;
+    const m = bestIn(f, 1, r);
+    assert.ok(Math.abs(m.x - 6.5 / G) < 0.06 && Math.abs(m.y - 12.5 / G) < 0.06, JSON.stringify(m));
+    assert.ok(m.r > r * 1.4);
+  });
+  it("yes makes a part wider, no takes a likeness out", () => {
+    play.clear();
+    wall.start({ ref: id("006"), x: 0.5, y: 0.5, r: 0.12 });
+    run();
+    const p = () => play.part!;
+    const sure = (n: string) => wall.found.get(p().id)!.sure[items.findIndex((it) => it.id === id(n))];
+    const before = sure("151");
+    wall.answer(id("161"), true);
+    wall.answer(id("156"), true);
+    run();
+    assert.equal(p().yes.length, 3);
+    assert.ok(sure("151") > before, `${before} ${sure("151")}`);
+    assert.ok(sure("002") > 0);
+    wall.answer(id("002"), false);
+    run();
+    assert.equal(sure("002"), 0);
+    assert.ok(!shown().some((t) => t.ref === id("002")));
+    wall.answer(id("161"), true);
+    assert.equal(p().yes.length, 2, "a second yes takes the example back");
+  });
+  it("examples are large, and no two images share a place", () => {
+    run();
+    const t = shown();
+    const big = t.filter((q) => play.part!.yes.some((s) => s.ref === q.ref));
+    const small = t.find((q) => !big.includes(q))!;
+    assert.ok(big.every((q) => q.w.to > small.w.to * 1.9));
+    for (const a of t) for (const b of t) if (a !== b) assert.ok(Math.abs(a.x.to - b.x.to) >= (a.w.to + b.w.to) / 2 || Math.abs(a.y.to - b.y.to) >= (a.w.to + b.w.to) / 2);
+  });
+  it("two parts together put the images that have both first", () => {
+    play.clear();
+    wall.start({ ref: id("006"), x: 0.5, y: 0.5, r: 0.12 });
+    wall.start({ ref: id("151"), x: 0.5, y: 0.45, r: 0.2 });
+    play.show("both");
+    run();
+    const order = shown().sort((a, b) => a.y.to - b.y.to || a.x.to - b.x.to).map((t) => t.ref.slice(0, 3));
+    assert.ok(order.slice(0, 7).includes("161"), order.slice(0, 7).join());
+    assert.equal(play.together, true);
+  });
+  it("the path goes from the first part to the last, one image at a time", () => {
+    play.clear();
+    wall.start({ ref: id("157"), x: 0.45, y: 0.42, r: 0.14 });
+    wall.start({ ref: id("026"), x: 0.5, y: 0.4, r: 0.2 });
+    play.show("between");
+    run();
+    const path = (wall as unknown as { path: string[] }).path.map((r) => r.slice(0, 3));
+    assert.equal(path[0], "157");
+    assert.equal(path[path.length - 1], "026");
+    assert.equal(new Set(path).size, path.length);
+    assert.ok(path.length >= 18 && path.length <= 29, String(path.length));
+    const at = (n: string) => path.indexOf(n) / path.length;
+    assert.ok(["049", "048", "153"].every((n) => at(n) >= 0 && at(n) < 0.35));
+    play.clear();
+  });
+  it("the field follows the parts, and a changed image list is noticed", () => {
+    wall.start({ ref: id("157"), x: 0.45, y: 0.42, r: 0.14 });
+    run();
+    const s = items.map((_, i) => play.score(i, play.faders()));
+    const best = s.map((v, i) => [v, items[i].id.slice(0, 3)] as const).sort((a, b) => b[0] - a[0]).slice(0, 4).map((q) => q[1]);
+    assert.ok(["157", "048", "049", "153"].every((n) => best.includes(n)), best.join());
+    const rev = store.lib.rev;
+    store.lib.addUnread("u-test", "x.png", 10, 10);
+    assert.ok(store.lib.rev > rev);
+    run();
+    assert.equal(wall.found.get(play.active!)!.sure.length, items.length + 1);
+    play.clear();
   });
   it("the files fit the board, and added images can be described the same way", () => {
     assert.equal(fs.statSync("public/details.bin").size, store.lib.boardSize * PARTS * DETAIL_DIM);
+    assert.ok(motifs.length >= 20 && motifs.every((m) => m.in[0] === m.i && m.in.length >= 4 && m.in.every((i) => i < store.lib.boardSize)));
     const raw = fs.readFileSync("public/details-basis.bin");
     const b = readBasis(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer);
     const D = b.mean.length;
@@ -220,7 +309,8 @@ describe("sketches", () => {
     assert.ok(RULES.length === 11);
   });
   it("a part of an image can be a parent", () => {
-    assert.deepEqual(partOf(spot("a@b", 0.25, 0.5)), { ref: "a@b", at: [0.25, 0.5] });
+    assert.deepEqual(partOf(spot("a@b", 0.25, 0.5, 0.1)), { ref: "a@b", at: [0.25, 0.5, 0.1] });
+    assert.deepEqual(partOf("a@0.250,0.500"), { ref: "a", at: [0.25, 0.5, 0.15] }, "sketches saved before parts had a size");
     assert.deepEqual(partOf("plain"), { ref: "plain", at: null });
   });
 });

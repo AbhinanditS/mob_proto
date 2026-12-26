@@ -57,9 +57,18 @@ The mosaic is a power diagram (`src/app/play/cells.ts`): each frame cuts the pla
 
 ### Detail
 
-Point at one part of an image, and every image lights up where it has the same thing. A click gathers those parts: a pressed logo finds carved stone, a wax seal and a mark on skin. Up to three details together look for images that have all of them. "Closer" goes from whole images to only the part. On a phone, rest your finger to look, and swipe to scroll.
+Taste at the level of parts. You point at a part of an image, not at the image.
 
-The DINOv3 model that already reads the images describes 400 parts of each one (`scripts/details.ts`, `public/details.bin`, 2 MB, loaded when Detail opens). One comparison with all 83,000 parts takes a few milliseconds.
+1. Point, and the same thing lights up in every image. With a mouse you can also draw a circle. On a phone, rest your finger to look, and swipe to scroll. The row in the dock has parts that keep coming back in your images. What comes back in the images you like is first.
+2. A click gathers the part: every image moves in on its own match, at the same size. Pale ones are less sure.
+3. Click what is the same, and throw out what is not. The part gets sharper with every answer. A pressed logo becomes "everything pressed into a surface": carved stone, a wax seal, a mark on skin. A click on an example takes it back.
+4. Every part stays on the shelf, with a name that you can change. Up to eight.
+5. With two or more parts, "Both" (or "All") finds the images that have all of them. "Between" makes a path from one part to the next through images that have something of both. A click there starts a new part.
+6. The arrow saves a sheet: each part with its name, its example, the images that have it and its colours.
+
+The parts also steer the Field, and Breed draws with them.
+
+How it works: the DINOv3 model that already reads the images describes 400 places of each one (`scripts/details.ts`, `public/details.bin`, 2 MB, loaded when it is needed). A part is an arrangement of nine points. It is compared with every place of every image at three sizes (`src/app/play/parts.ts`), which takes about 50 ms for 207 images. A match is sure when it stands out from the usual image, so a rare part gives few images. The parts that come back are found before (`scripts/motifs.ts`).
 
 ### Breed
 
@@ -150,7 +159,7 @@ npm run precompute
 
 This makes the thumbnails, the vectors, the 3D layout, the clusters and their names (`src/data/space.json`), then the lexicon, the atlas and the subject masks. Without `public/images`, it rebuilds from the thumbnails that `src/data/space.json` lists. The first run downloads about 1 GB of models. Results are cached in `.cache/precompute`.
 
-For the data that Play uses (parts and qualities), run this after the board changes:
+For the data that Play uses (qualities, parts, and the parts that come back), run this after the board changes:
 
 ```bash
 npm run details

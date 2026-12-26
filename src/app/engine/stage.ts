@@ -876,7 +876,7 @@ export class Stage {
     this.pressAt = { x, y, t: e.timeStamp };
     this.mouse = e.pointerType === "mouse";
     this.lifted = -1;
-    if (this.player.on) return this.player.down(x, y);
+    if (this.player.on) return this.player.down(x, y, this.mouse);
     this.speed = { x: 0, y: 0, px: x, py: y };
     this.coasting = false;
 

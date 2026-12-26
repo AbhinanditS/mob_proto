@@ -67,7 +67,7 @@ export function Dock({ stage, onAdd }: { stage: Stage | null; onAdd: () => void 
 
   const panel = (): { id: string; radius: number; body: React.ReactNode } => {
     if (s.dragging) return { id: "bin", radius: 34, body: <Bin stage={stage} /> };
-    if (s.play) return { id: s.play, radius: 32, body: <PlayDock mode={s.play} /> };
+    if (s.play) return { id: s.play, radius: 32, body: <PlayDock stage={stage} mode={s.play} /> };
     const open = s.sheet !== "closed" ? s.kind : null;
     if (open === "tray") return { id: "search", radius: 34, body: <Search onAdd={onAdd} /> };
     if (open === "tables") return { id: "tables", radius: 34, body: <NewTable /> };
