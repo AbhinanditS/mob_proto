@@ -9,26 +9,23 @@ import { isVersion, type Version, type Words } from "./types";
 
 export interface Abilities {
   write: boolean;
-  picture: boolean;
-  known: boolean; // the server has answered
 }
 
 let abilities: Promise<Abilities> | null = null;
 export function writerAbilities(): Promise<Abilities> {
   abilities ??= fetch("/api/llm")
-    .then((r) => (r.ok ? r.json() : { write: false, picture: false }))
-    .catch(() => ({ write: false, picture: false }))
-    .then((a) => ({ ...a, known: true }));
+    .then((r) => (r.ok ? r.json() : { write: false }))
+    .catch(() => ({ write: false }));
   return abilities;
 }
 
-export async function post<T>(body: unknown, signal?: AbortSignal): Promise<T> {
+async function post<T>(body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch("/api/llm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Error ${res.status}`);
   return res.json();
 }
 
-export async function small(url: string, size = 384): Promise<string> {
+async function small(url: string, size = 384): Promise<string> {
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const s = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
   const c = document.createElement("canvas");
@@ -72,18 +69,6 @@ export async function writeVersion(v: Version, snap: Snap, signal: AbortSignal):
     keep: v.edits,
   }, signal);
   if (!signal.aborted) store.attach(v.id, { words });
-}
-
-// Make a picture from the prompt and return it as a file.
-export async function makePicture(v: Version, snap: Snap): Promise<Blob> {
-  const { image } = await post<{ image: string }>({
-    task: "picture",
-    prompt: promptOf(store.lib.reading(store.doc, v), v),
-    images: await sourceImages(v, snap),
-  });
-  const bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0));
-  const type = bytes[0] === 0x89 ? "image/png" : bytes[0] === 0x52 ? "image/webp" : "image/jpeg";
-  return new Blob([bytes], { type });
 }
 
 export async function observeTaste(): Promise<string> {

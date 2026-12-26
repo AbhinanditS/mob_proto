@@ -26,6 +26,7 @@ export interface Upload {
   siglip?: Float32Array;
   dino?: Float32Array;
   subject?: Float32Array; // where the subject is, from the vision model
+  parts?: Int8Array; // what every part looks like, from the same model
 }
 
 const emptyTable = (): Table => ({ id: uid("t"), objects: [], links: [], t: Date.now() });
@@ -573,6 +574,7 @@ class Store {
     const thumb = URL.createObjectURL(u.blob);
     this.urls.set(u.id, thumb);
     this.lib.addUnread(u.id, thumb, u.w, u.h, u.video && URL.createObjectURL(u.video));
+    if (u.parts) this.lib.parts.set(u.id, u.parts);
     if (u.siglip && u.dino) this.lib.read(u.id, u.siglip, u.dino, u.subject);
   }
 
@@ -588,10 +590,11 @@ class Store {
     const it = this.lib.get(id);
     if (!it || !this.lib.unread.has(id)) return;
     const blob = await (await fetch(it.thumb)).blob();
-    const { siglip, dino, subject } = await embedImage(blob);
+    const { siglip, dino, subject, parts } = await embedImage(blob);
+    if (parts) this.lib.parts.set(id, parts);
     this.lib.read(id, siglip, dino, subject);
     const saved = await idb.get<Upload>("uploads", id).catch(() => undefined);
-    if (saved) await idb.put("uploads", id, { ...saved, siglip, dino, subject });
+    if (saved) await idb.put("uploads", id, { ...saved, siglip, dino, subject, parts });
   }
 }
 
