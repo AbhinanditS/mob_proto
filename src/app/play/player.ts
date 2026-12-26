@@ -96,7 +96,9 @@ export class Player {
       this.wall.study();
       return this.field.step(dt, rev);
     }
-    this.wall.resize({ x: pad, y: top, w: W - pad * 2, h: Math.max(120, H - top - bottom) });
+    // Room for the title that says what is going on.
+    const head = W < 600 ? 56 : 62;
+    this.wall.resize({ x: pad, y: top + head, w: W - pad * 2, h: Math.max(120, H - top - head - bottom) });
     return this.wall.step(dt, rev);
   }
 

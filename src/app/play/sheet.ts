@@ -12,8 +12,8 @@ const GAP = 22;
 const COLS = 7;
 
 export async function drawSheet(wall: Wall): Promise<File> {
-  const rows = play.parts.map((p) => ({ p, list: wall.bestOf(p.id, 12) })).filter((r) => r.list.length);
-  if (rows.length === 0) throw new Error("No parts yet");
+  const rows = play.kept.map((p) => ({ p, list: wall.bestOf(p.id, 12) })).filter((r) => r.list.length);
+  if (rows.length === 0) throw new Error("No details yet");
   const c = (W - M * 2 - GAP * (COLS - 1)) / COLS;
   const big = c * 2 + GAP;
   const head = 128;
@@ -41,7 +41,7 @@ export async function drawSheet(wall: Wall): Promise<File> {
     ctx.textBaseline = "alphabetic";
     ctx.font = `600 64px ${font}`;
     ctx.letterSpacing = "-1.6px";
-    ctx.fillText(p.name || about?.name || `Part ${k + 1}`, M, top + 62, W * 0.55);
+    ctx.fillText(p.name || about?.name || `Detail ${k + 1}`, M, top + 62, W * 0.55);
 
     // The first example is large; the others follow in two rows.
     const spots = [...p.yes.map((s) => ({ ...s, sure: 1 })), ...list.filter((m) => !p.yes.some((s) => s.ref === m.ref))].slice(0, 1 + (COLS - 2) * 2);
@@ -64,11 +64,11 @@ export async function drawSheet(wall: Wall): Promise<File> {
       ctx.clip();
       ctx.drawImage(el, sx, sy, h, h, x, y, size, size);
       ctx.restore();
-      if (i < 16) tc.drawImage(el, sx, sy, h, h, (i % 4) * 12, Math.floor(i / 4) * 12, 12, 12);
+      // The colour sample has 16 places; few pieces fill them more than once.
+      for (let j = i; j < 16; j += spots.length) tc.drawImage(el, sx, sy, h, h, (j % 4) * 12, Math.floor(j / 4) * 12, 12, 12);
     });
     // Its colours, over all the pieces that are shown.
-    const n = Math.min(16, spots.length);
-    const px = tc.getImageData(0, 0, 48, Math.max(12, Math.floor(n / 4) * 12)).data;
+    const px = tc.getImageData(0, 0, 48, 48).data;
     const swatches = readColours(px).swatches;
     swatches.forEach((s, i) => {
       ctx.fillStyle = hex(s.lab);

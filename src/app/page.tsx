@@ -176,7 +176,10 @@ export default function Home() {
       if ((e.target as HTMLElement).closest("input, textarea, [role=slider]")) return;
       const { selection, focus, buds, sheet, use } = session.state;
       if (session.state.play) {
-        if (e.key === "Escape") closePlay(stage);
+        // In Detail first one step back, then out.
+        if (e.key !== "Escape") return;
+        if (session.state.play === "detail" && play.look !== "wall") play.back();
+        else closePlay(stage);
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {

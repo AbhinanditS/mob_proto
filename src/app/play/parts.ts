@@ -133,6 +133,8 @@ export interface Part {
   name: string; // own words, or empty
   yes: Spot[];
   no: Spot[];
+  kept?: boolean; // one of someone's details; before that it is only being looked at
+  off?: boolean; // left out while details are combined
 }
 
 // Several examples of the same thing, and examples of what it is not. Between

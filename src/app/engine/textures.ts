@@ -131,6 +131,23 @@ export class Textures {
     return i < 0 || !this.cells ? null : i < this.lib.boardSize ? this.cellOf(i) : (this.added.get(id) ?? null);
   }
 
+  // All images of the board as small squares, for a picture made of pictures.
+  crowd() {
+    const { atlas, lib } = this;
+    if (!atlas) return null;
+    const c = ATLAS.cell;
+    return {
+      tones: lib.items.slice(0, lib.boardSize).map((it) => lib.coloursOf(it.id)?.mean ?? ([0.5, 0, 0] as [number, number, number])),
+      draw: (ctx: CanvasRenderingContext2D, i: number, x: number, y: number, w: number, h: number) => {
+        // The cells are squeezed to squares; take the part that is square in the image.
+        const a = lib.items[i].w / lib.items[i].h;
+        const u = Math.min(1, 1 / a) * c;
+        const v = Math.min(1, a) * c;
+        ctx.drawImage(atlas, (i % ATLAS.cols) * c + (c - u) / 2, Math.floor(i / ATLAS.cols) * c + (c - v) / 2, u, v, x, y, w, h);
+      },
+    };
+  }
+
   // Images that were added are read into the atlas right away, so they have
   // colours and a mask before anything needs them.
   adopt() {

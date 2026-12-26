@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { before, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import sharp from "sharp";
 import motifs from "../src/data/motifs.json";
 import { DETAIL_DIM, DETAIL_GRID, PARTS, pack, project, readBasis } from "../src/lib/details";
@@ -11,8 +11,8 @@ import { TERMS } from "../src/app/lexicon";
 import { readLook } from "../src/app/look";
 import { measure, places, Q } from "../src/app/measure";
 import { cut, inside, relax, site, soften, type Site } from "../src/app/play/cells";
-import { firstLitter, litter, partOf, spot } from "../src/app/play/breed";
-import { DRAWN, drawMarks, GENES, inksOf, isPhoto, RULES, SvgPen, type Source } from "../src/app/play/sketch";
+import { breeding, firstLitter, HOLD, litter, palettesOf, partOf, series, spot } from "../src/app/play/breed";
+import { DRAWN, drawMarks, FAMILIES, GENES, genesOf, inksOf, isPhoto, nameOfRule, RULES, SvgPen, type Source } from "../src/app/play/sketch";
 import { bestIn, compare, type Board } from "../src/app/play/parts";
 import { OPEN, play, rangeOf } from "../src/app/play/state";
 import { Wall } from "../src/app/play/wall";
@@ -194,6 +194,12 @@ describe("parts", () => {
     assert.ok(!shown().some((t) => t.ref === id("002")));
     wall.answer(id("161"), true);
     assert.equal(p().yes.length, 2, "a second yes takes the example back");
+    const no = p().no.length;
+    wall.answer(id("156"), true);
+    wall.answer(id("156"), false);
+    assert.equal(p().no.length, no + 1, "taken back first, and crossed out only after that");
+    wall.answer(id("156"), true);
+    wall.answer(id("161"), true);
   });
   it("examples are large, and no two images share a place", () => {
     run();
@@ -203,20 +209,48 @@ describe("parts", () => {
     assert.ok(big.every((q) => q.w.to > small.w.to * 1.9));
     for (const a of t) for (const b of t) if (a !== b) assert.ok(Math.abs(a.x.to - b.x.to) >= (a.w.to + b.w.to) / 2 || Math.abs(a.y.to - b.y.to) >= (a.w.to + b.w.to) / 2);
   });
-  it("two parts together put the images that have both first", () => {
+  it("what is not sure stands apart, below the rest, and asks for an answer", () => {
+    run();
+    const t = shown() as unknown as { ref: string; ask: string; y: { to: number }; h: { to: number } }[];
+    const line = (wall as unknown as { label: { y: number } | null }).label!;
+    assert.ok(line);
+    const maybe = t.filter((q) => q.ask === "both");
+    assert.ok(maybe.length > 2 && maybe.every((q) => q.y.to - q.h.to / 2 > line.y));
+    assert.ok(t.filter((q) => q.ask !== "both").every((q) => q.y.to + q.h.to / 2 < line.y));
+  });
+  it("a detail is only looked at until it is kept", () => {
     play.clear();
     wall.start({ ref: id("006"), x: 0.5, y: 0.5, r: 0.12 });
+    assert.equal(play.kept.length, 0);
+    play.back();
+    assert.equal(play.parts.length, 0, "a step back lets it go");
+    assert.equal(play.look, "wall");
+    wall.start({ ref: id("006"), x: 0.5, y: 0.5, r: 0.12 });
+    play.keepPart(play.active!);
     wall.start({ ref: id("151"), x: 0.5, y: 0.45, r: 0.2 });
+    wall.start({ ref: id("157"), x: 0.45, y: 0.42, r: 0.14 });
+    assert.equal(play.parts.length, 2, "a new look takes the place of the last one");
+    play.show("both");
+    assert.equal(play.look, "wall", "one kept detail cannot be combined");
+  });
+  const keep = (n: string, x: number, y: number, r: number) => {
+    wall.start({ ref: id(n), x, y, r });
+    play.keepPart(play.active!);
+  };
+  it("two parts together put the images that have both first", () => {
+    play.clear();
+    keep("006", 0.5, 0.5, 0.12);
+    keep("151", 0.5, 0.45, 0.2);
     play.show("both");
     run();
     const order = shown().sort((a, b) => a.y.to - b.y.to || a.x.to - b.x.to).map((t) => t.ref.slice(0, 3));
     assert.ok(order.slice(0, 7).includes("161"), order.slice(0, 7).join());
-    assert.equal(play.together, true);
+    assert.ok(play.together > 0);
   });
   it("the path goes from the first part to the last, one image at a time", () => {
     play.clear();
-    wall.start({ ref: id("157"), x: 0.45, y: 0.42, r: 0.14 });
-    wall.start({ ref: id("026"), x: 0.5, y: 0.4, r: 0.2 });
+    keep("157", 0.45, 0.42, 0.14);
+    keep("026", 0.5, 0.4, 0.2);
     play.show("between");
     run();
     const path = (wall as unknown as { path: string[] }).path.map((r) => r.slice(0, 3));
@@ -229,7 +263,7 @@ describe("parts", () => {
     play.clear();
   });
   it("the field follows the parts, and a changed image list is noticed", () => {
-    wall.start({ ref: id("157"), x: 0.45, y: 0.42, r: 0.14 });
+    keep("157", 0.45, 0.42, 0.14);
     run();
     const s = items.map((_, i) => play.score(i, play.faders()));
     const best = s.map((v, i) => [v, items[i].id.slice(0, 3)] as const).sort((a, b) => b[0] - a[0]).slice(0, 4).map((q) => q[1]);
@@ -238,7 +272,7 @@ describe("parts", () => {
     store.lib.addUnread("u-test", "x.png", 10, 10);
     assert.ok(store.lib.rev > rev);
     run();
-    assert.equal(wall.found.get(play.active!)!.sure.length, items.length + 1);
+    assert.equal(wall.found.get(play.kept[0].id)!.sure.length, items.length + 1);
     play.clear();
   });
   it("the files fit the board, and added images can be described the same way", () => {
@@ -265,7 +299,13 @@ describe("sketches", () => {
     cache.set(key, { px, aspect: it.w / it.h, look: readLook(px, it.w / it.h), colours: readColours(small), photo: null, pw: 0, ph: 0, words: ["river & stone"] });
   };
   const pool = [id("155"), id("066"), id("026"), id("127")];
-  before(() => Promise.all(pool.map(load)));
+  const real = store.lib.coloursOf;
+  before(async () => {
+    await Promise.all(pool.map(load));
+    // In the browser the colours are read from the atlas.
+    store.lib.coloursOf = (ref) => cache.get(ref)?.colours;
+  });
+  after(() => void (store.lib.coloursOf = real));
 
   it("every drawing program makes a clean vector file, for extreme genes too", () => {
     for (const rule of DRAWN) {
@@ -294,9 +334,10 @@ describe("sketches", () => {
     assert.ok(l.every((s) => GENES.every((g) => s.n[g] >= 0 && s.n[g] <= 1)));
   });
   it("children stay close when asked, and go far when asked", () => {
-    const parents = firstLitter(pool, 2, 0.7);
+    const free = { colour: false, program: false, image: false };
+    const parents = firstLitter(pool, 2, 0.7, free);
     const gap = (far: number) => {
-      const kids = litter(parents, pool, 60, far, 0.5);
+      const kids = litter(parents, pool, 60, far, 0.5, free);
       const d = kids.map((k) => Math.min(...parents.map((p) => GENES.reduce((s, g) => s + Math.abs(k.n[g] - p.n[g]), 0))));
       return { d: d.reduce((a, b) => a + b, 0) / d.length, other: kids.filter((k) => !parents.some((p) => p.rule === k.rule)).length };
     };
@@ -306,7 +347,49 @@ describe("sketches", () => {
     assert.equal(near.other, 0);
     assert.ok(wild.other > 15);
     assert.ok(new Set(litter(parents, pool, 40, 0.2, 0.1).map((k) => k.rule)).size <= 2);
-    assert.ok(RULES.length === 11);
+  });
+  it("every program has a name, a family and things to change", () => {
+    assert.equal(RULES.length, 28);
+    assert.equal(new Set(RULES.map(nameOfRule)).size, 28);
+    assert.deepEqual([...FAMILIES.flatMap((f) => f.rules)].sort(), [...RULES].sort());
+    for (const r of RULES) assert.ok(genesOf(r).length >= 6, r);
+  });
+  it("what is held stays the same on a page, and in its children", () => {
+    const same = (l: ReturnType<typeof firstLitter>, f: (s: (typeof l)[number]) => unknown) => new Set(l.map((s) => JSON.stringify(f(s)))).size === 1;
+    const l = firstLitter(pool, 12, 0.4);
+    assert.ok(HOLD.colour && same(l, (s) => [s.inks, s.n.margin, s.n.tone]));
+    assert.ok(same(litter(l.slice(0, 3), pool, 12, 1, 0.2), (s) => [s.inks, s.n.margin, s.n.tone]));
+    const p = { colour: false, program: true, image: false };
+    assert.ok(same(firstLitter(pool, 12, 0.4, p), (s) => s.rule));
+    assert.ok(same(litter(l.slice(0, 1), pool, 12, 1, 0.2, p), (s) => s.rule));
+    const i = { colour: false, program: false, image: true };
+    assert.ok(same(firstLitter(pool, 12, 0.4, i), (s) => s.form));
+    assert.ok(same(litter(l.slice(0, 1), pool, 12, 1, 0.2, i), (s) => s.form));
+  });
+  it("palettes differ, and all can be read", () => {
+    const all = palettesOf(pool);
+    assert.ok(all.length >= 6);
+    for (const { key, inks } of all) assert.ok(Math.abs(inks.ink[0] - inks.ground[0]) > 0.4, key);
+  });
+  it("a set is one recipe on different images", () => {
+    const [s] = firstLitter(pool, 1, 0.3);
+    const l = series(s, pool);
+    assert.deepEqual(l.map((q) => q.form), pool);
+    assert.ok(l.every((q) => q.rule === s.rule && q.seed === s.seed && q.inks === s.inks && q.n.grain === s.n.grain));
+  });
+  it("a change of shared colours reaches the page, a change of shape only one sketch", () => {
+    breeding.pool = pool;
+    breeding.hold = { ...HOLD };
+    breeding.litters = [firstLitter(pool, 4, 0.6)];
+    const [a, b] = breeding.now;
+    const inks = palettesOf(pool)[1].inks;
+    breeding.edit(a.id, { inks, n: { grain: 0.123, margin: 0.9 } });
+    assert.ok(breeding.now.every((s) => s.inks === inks && s.n.margin === 0.9));
+    assert.equal(breeding.now[0].n.grain, 0.123);
+    assert.equal(breeding.now[1].n.grain, b.n.grain);
+    breeding.hold = { ...HOLD, colour: false };
+    breeding.edit(a.id, { n: { margin: 0 } });
+    assert.equal(breeding.now[1].n.margin, 0.9);
   });
   it("a part of an image can be a parent", () => {
     assert.deepEqual(partOf(spot("a@b", 0.25, 0.5, 0.1)), { ref: "a@b", at: [0.25, 0.5, 0.1] });
